@@ -1,0 +1,1465 @@
+diff --git a/apps/web/src/lib/components/AppHeader.svelte b/apps/web/src/lib/components/AppHeader.svelte
+index 9fe0645..d6eea2e 100644
+--- a/apps/web/src/lib/components/AppHeader.svelte
++++ b/apps/web/src/lib/components/AppHeader.svelte
+@@ -59,10 +59,10 @@
+ 	</button>
+ 	{#if archiveStore.sourceKind === 'local-file'}
+ 		<!-- The one state worth a mark: this tree is the reader's own file, not the family's. -->
+-		<span class="local" title="{archiveStore.sourceLabel}. Open on this device only; nothing is uploaded.">
++		<button type="button" class="local" title="Change local visibility settings" onclick={() => archiveStore.openModal('drop-file')}>
+ 			<Icon name="lock" size={12} />
+-			<span class="sr-only">Local file, open on this device only</span>
+-		</span>
++			<span>{archiveStore.localPublicPreview ? 'Local · public preview' : 'Local · private'}</span>
++		</button>
+ 	{/if}
+ 
+ 	<nav class="nav" aria-label="Archive views" bind:this={navEl}>
+@@ -147,10 +147,14 @@
+ 		padding-top: 2px;
+ 	}
+ 	.local {
+-		display: inline-grid;
+-		place-items: center;
+-		width: 20px;
+-		height: 20px;
++		display: inline-flex;
++		align-items: center;
++		gap: 5px;
++		white-space: nowrap;
++		border: 1px solid var(--line);
++		border-radius: var(--r-sm);
++		padding: 4px 6px;
++		font-size: 11px;
+ 		margin-left: -6px;
+ 		color: var(--ink-3);
+ 		flex: none;
+diff --git a/apps/web/src/lib/components/AtlasMapCanvas.svelte b/apps/web/src/lib/components/AtlasMapCanvas.svelte
+index 7ec0afe..bb676a4 100644
+--- a/apps/web/src/lib/components/AtlasMapCanvas.svelte
++++ b/apps/web/src/lib/components/AtlasMapCanvas.svelte
+@@ -1,6 +1,7 @@
+ <script lang="ts">
++	import type { ViewerBundle } from "$lib/engine/local-view";
+ 	import { onDestroy, onMount } from 'svelte';
+-	import type { Place, PublishedBundle } from '@found/core/schema';
++	import type { Place } from '@found/core/schema';
+ 	import 'maplibre-gl/dist/maplibre-gl.css';
+ 	import { createAtlasMap } from '$lib/engine/map-engine';
+ 	import type {
+@@ -11,7 +12,7 @@
+ 	} from '$lib/engine';
+ 
+ 	interface Props {
+-		bundle: PublishedBundle | null;
++		bundle: ViewerBundle | null;
+ 		filters?: AtlasMapFilters;
+ 		theme?: AtlasMapTheme;
+ 		projection?: AtlasMapProjection;
+diff --git a/apps/web/src/lib/components/PersonDossier.svelte b/apps/web/src/lib/components/PersonDossier.svelte
+index 8268a23..2f3af5b 100644
+--- a/apps/web/src/lib/components/PersonDossier.svelte
++++ b/apps/web/src/lib/components/PersonDossier.svelte
+@@ -306,7 +306,16 @@
+ 			</section>
+ 		{/if}
+ 
+-		{#if person.summary}
++	    {#if archiveStore.bundle?.kind === 'local-view' && archiveStore.bundle.localRecordText[person.id]}
++        <section class="dossier-section">
++            <details>
++                <summary class="kicker sec-title">Original local records · all fields</summary>
++                <pre style="white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto;">{archiveStore.bundle.localRecordText[person.id]}</pre>
++            </details>
++        </section>
++    {/if}
++
++	{#if person.summary}
+ 			<section class="sec">
+ 				<h3 class="kicker sec-title">Biography</h3>
+ 				<p class="prose bio">{person.summary}</p>
+@@ -331,7 +340,7 @@
+ 					<div>
+ 						<dt>Died</dt>
+ 						<dd>
+-							<span class="num">{person.isLiving ? 'Living' : (person.death?.raw ?? '—')}</span>
++							<span class="num">{person.death?.raw ?? (person.isLiving ? (archiveStore.bundle?.kind === 'local-view' ? 'Not recorded' : 'Living') : '—')}</span>
+ 							{#if profile.deathPlace}
+ 								<button type="button" class="place-link" onclick={() => showPlace(profile.deathPlace)}>
+ 									{shortPlace(profile.deathPlace.canonicalName, 3)}
+diff --git a/apps/web/src/lib/components/modals/LocalFileSheet.svelte b/apps/web/src/lib/components/modals/LocalFileSheet.svelte
+index bcf37f7..dbb4b65 100644
+--- a/apps/web/src/lib/components/modals/LocalFileSheet.svelte
++++ b/apps/web/src/lib/components/modals/LocalFileSheet.svelte
+@@ -13,23 +13,19 @@
+ 
+ 	let dragOver = $state(false);
+ 	let keep = $state(false);
++	let publicPreview = $state(archiveStore.localPublicPreview);
+ 	let picked = $state<{ name: string; size: number } | null>(null);
+ 	let fileInput: HTMLInputElement | null = $state(null);
+ 
+ 	async function open(file: File | undefined | null) {
+ 		if (!file || archiveStore.loading) return;
+ 		picked = { name: file.name, size: file.size };
+-		const ok = await archiveStore.loadLocalFile(file, { persistToOpfs: keep });
++		const ok = await archiveStore.loadLocalFile(file, { persistToOpfs: keep, publicPreview });
+ 		if (ok) {
+ 			freshArchive();
+-			const photos = archiveStore.bundle?.media.length ?? 0;
+-			ui.toast(
+-				keep && archiveStore.lastOpfsSaveSucceeded && photos > 0
+-					? `Opened ${file.name}. The tree is saved in this browser; its ${photos === 1 ? 'photograph stays' : `${photos} photographs stay`} with this tab only`
+-					: keep && archiveStore.lastOpfsSaveSucceeded
+-						? `Opened ${file.name} and saved a copy in this browser`
+-						: `Opened ${file.name} on this device`
+-			);
++            ui.toast(keep && archiveStore.lastOpfsSaveSucceeded
++                ? 'Opened and saved the original file in this browser'
++                : 'Opened the file on this device');
+ 		}
+ 	}
+ 
+@@ -123,17 +119,34 @@
+ 			{/each}
+ 		</ul>
+ 
++        <section class="guarantee">
++            <h3 class="kicker">Visibility settings</h3>
++            <p>Choose who this view is for. These controls affect this browser only; nothing is published.</p>
++            <div style="display: flex; flex-wrap: wrap; gap: 8px">
++                <button type="button" class={['btn', !publicPreview && 'btn--primary']} aria-pressed={!publicPreview} onclick={() => publicPreview = false}>Full private view · everything</button>
++                <button type="button" class={['btn', publicPreview && 'btn--primary']} aria-pressed={publicPreview} onclick={() => publicPreview = true}>Public-safe preview · protected relatives</button>
++            </div>
++            {#if archiveStore.sourceKind === 'local-file'}
++                <p>Current view: <strong>{archiveStore.localPublicPreview ? 'Public-safe preview' : 'Full available file'}</strong></p>
++                <button type="button" class="btn" disabled={archiveStore.loading} onclick={async () => {
++                    const ok = await archiveStore.setLocalPublicPreview(publicPreview);
++                    if (ok) { freshArchive(); ui.toast('Local visibility changed'); }
++                }}>Apply to current file</button>
++            {/if}
++            <p>The actual shared website is separately controlled by its published archive; this preview does not alter it.</p>
++        </section>
++
+ 		<!-- OPFS -->
+ 		<div class="opfs">
+ 			<label class={['keep', !archiveStore.opfsAvailable && 'off']}>
+ 				<input type="checkbox" bind:checked={keep} disabled={!archiveStore.opfsAvailable} />
+ 				<span class="box" aria-hidden="true"><Icon name="check" size={12} /></span>
+ 				<span class="keep-text">
+-					<span class="keep-title">Keep a protected copy in this browser</span>
++					<span class="keep-title">Keep a private copy in this browser</span>
+ 					<span class="keep-sub">
+-						Stored in the Origin Private File System: readable only by this site, on this device.
++						Stored on this device in this site’s browser storage. It is not password protected; avoid this option on shared devices.
+ 						To reflect edits from your genealogy app later, reopen the updated file.
+-						Photographs inside a <span class="num">.gdz</span> stay with this tab only.
++						Your entire original file, including any embedded photographs, is saved only if you select this option.
+ 					</span>
+ 				</span>
+ 				<span class={['tag opfs-tag', archiveStore.opfsAvailable && 'tag--solid']}>
+@@ -164,9 +177,7 @@
+ 					even by mistake.
+ 				</li>
+ 				<li>
+-					<strong>Anyone who may be living is redacted first.</strong> People marked living, marked
+-					private, or without a death record who could still be 110 or younger are shown as
+-					“Protected relative” before anything is drawn on screen.
++					<strong>Full details in local mode.</strong> Every available name, including living relatives, and private facts are visible when you open the original file. This does not change the published archive. Previously redacted exports cannot reveal missing data.
+ 				</li>
+ 			</ul>
+ 		</section>
+diff --git a/apps/web/src/lib/engine/dataset-views.ts b/apps/web/src/lib/engine/dataset-views.ts
+index cd1f96e..cf1f377 100644
+--- a/apps/web/src/lib/engine/dataset-views.ts
++++ b/apps/web/src/lib/engine/dataset-views.ts
+@@ -1,3 +1,4 @@
++import type { ViewerBundle } from './local-view';
+ import type {
+ 	ContradictionRecord,
+ 	EpistemicGrade,
+@@ -7,7 +8,6 @@ import type {
+ 	MigrationCorridor,
+ 	OpenMystery,
+ 	Place,
+-	PublishedBundle,
+ 	PublicEvent,
+ 	PublicMediaItem,
+ 	PublicPerson,
+@@ -287,7 +287,7 @@ function isEuropeanCountry(country: string): boolean {
+ 	].some((k) => c.includes(k));
+ }
+ 
+-function indexBundle(bundle: PublishedBundle) {
++function indexBundle(bundle: ViewerBundle) {
+ 	const peopleById = new Map<string, PublicPerson>();
+ 	for (const p of bundle.people) peopleById.set(p.id, p);
+ 
+@@ -302,7 +302,7 @@ function indexBundle(bundle: PublishedBundle) {
+ 
+ // --- 1. Overview Metrics ---
+ 
+-export function computeOverviewMetrics(bundle: PublishedBundle): OverviewMetrics {
++export function computeOverviewMetrics(bundle: ViewerBundle): OverviewMetrics {
+ 	const { stats } = bundle;
+ 	const assessable = bundle.people.filter((p) => !p.isRedactedPlaceholder);
+ 	const verifiedOrDocumentedCount = assessable.filter(
+@@ -401,7 +401,7 @@ function enrichEvent(
+ }
+ 
+ export function computeTimelineBuckets(
+-	bundle: PublishedBundle,
++	bundle: ViewerBundle,
+ 	filter: TimelineFilter = {}
+ ): { centuries: TimelineCenturyBucket[]; undated: TimelineItem[]; totalCount: number } {
+ 	const { peopleById, placesById } = indexBundle(bundle);
+@@ -533,7 +533,7 @@ export function computeTimelineBuckets(
+ // --- 3. Migration Corridors ---
+ 
+ export function computeRankedCorridors(
+-	bundle: PublishedBundle,
++	bundle: ViewerBundle,
+ 	filter: { yearRange?: [number, number] | null; branch?: string | null } = {}
+ ): RankedCorridor[] {
+ 	const { peopleById } = indexBundle(bundle);
+@@ -592,7 +592,7 @@ export function computeRankedCorridors(
+ 
+ // --- 4. Notable Figures, Stories, Contradictions & Namesakes ---
+ 
+-export function computeStoriesView(bundle: PublishedBundle): StoriesViewModel {
++export function computeStoriesView(bundle: ViewerBundle): StoriesViewModel {
+ 	const byTag: Record<FamilyStory['tag'], FamilyStory[]> = {
+ 		'historical-figure': [],
+ 		mystery: [],
+@@ -665,7 +665,7 @@ const PRIORITY_RANK: Record<OpenMystery['priority'], number> = {
+ };
+ 
+ export function computeMysteriesView(
+-	bundle: PublishedBundle,
++	bundle: ViewerBundle,
+ 	filter: { branch?: string | null; priority?: OpenMystery['priority'] | null } = {}
+ ): MysteriesViewModel {
+ 	const { peopleById, placesById } = indexBundle(bundle);
+@@ -721,7 +721,7 @@ export function computeMysteriesView(
+ // --- 6. Evidence & Sources Archive ---
+ 
+ export function computeEvidenceView(
+-	bundle: PublishedBundle,
++	bundle: ViewerBundle,
+ 	filter: EvidenceFilter = {}
+ ): EvidenceViewModel {
+ 	const searchLower = filter.search?.trim().toLowerCase() || null;
+@@ -771,7 +771,7 @@ export function computeEvidenceView(
+ // --- 7. Research Ledger ---
+ 
+ export function computeLedgerRows(
+-	bundle: PublishedBundle,
++	bundle: ViewerBundle,
+ 	options: LedgerOptions = {}
+ ): LedgerRow[] {
+ 	const { placesById } = indexBundle(bundle);
+@@ -885,7 +885,7 @@ export function computeLedgerRows(
+ 
+ // --- 8. Person Dossier & Global Search ---
+ 
+-export function getPersonProfile(bundle: PublishedBundle, personId: string): PersonProfile | null {
++export function getPersonProfile(bundle: ViewerBundle, personId: string): PersonProfile | null {
+ 	const { peopleById, placesById, sourcesById } = indexBundle(bundle);
+ 	const person = peopleById.get(personId);
+ 	if (!person) return null;
+@@ -976,7 +976,7 @@ export function getPersonProfile(bundle: PublishedBundle, personId: string): Per
+ 	};
+ }
+ 
+-export function searchArchive(bundle: PublishedBundle, query: string): ArchiveSearchResults {
++export function searchArchive(bundle: ViewerBundle, query: string): ArchiveSearchResults {
+ 	const q = query.trim().toLowerCase();
+ 	if (!q) {
+ 		return { people: [], places: [], stories: [], mysteries: [], sources: [] };
+@@ -1089,7 +1089,7 @@ const EPISTEMIC_LABEL: Record<EpistemicGrade, string> = {
+ 
+ export function computeNodeConfidence(
+ 	person: PublicPerson,
+-	bundle: PublishedBundle
++	bundle: ViewerBundle
+ ): NodeConfidenceStrength {
+ 	const sourceCount =
+ 		(person.sourceIds?.length ?? 0) +
+@@ -1133,7 +1133,7 @@ const SIGNIFICANCE_TIER_LABELS: Record<1 | 2 | 3 | 4, string> = {
+ 	4: 'Open Frontier'
+ };
+ 
+-export function computeSignificanceHierarchy(bundle: PublishedBundle): SignificanceHierarchyView {
++export function computeSignificanceHierarchy(bundle: ViewerBundle): SignificanceHierarchyView {
+ 	const placesById = new Map(bundle.places.map((p) => [p.id, p]));
+ 	const storiesByPerson = new Map<string, FamilyStory[]>();
+ 	for (const story of bundle.stories) {
+diff --git a/apps/web/src/lib/engine/debug-hook.ts b/apps/web/src/lib/engine/debug-hook.ts
+index 76e2137..f614a18 100644
+--- a/apps/web/src/lib/engine/debug-hook.ts
++++ b/apps/web/src/lib/engine/debug-hook.ts
+@@ -76,6 +76,11 @@ export function registerAtlasDebugHook(provider: SnapshotProvider): void {
+ 					}
+ 				};
+ 
++        if (base.sourceKind === 'local-file') {
++            return {...base, sourceLabel: 'Local file', archiveId: null, archiveTitle: null,
++                bundleStats: null, perspectiveRootId: null, selectedPersonId: null, selectedPlaceId: null,
++                selectedMysteryId: null, activeFilters: {searchQuery: '', yearRange: null, branchFilter: null, epistemicFilter: null}, map: null};
++        }
+ 		return {
+ 			...base,
+ 			map: activeMapHandle ? activeMapHandle.getRenderedDebugState() : null
+diff --git a/apps/web/src/lib/engine/map-engine.ts b/apps/web/src/lib/engine/map-engine.ts
+index 62483cc..6769fae 100644
+--- a/apps/web/src/lib/engine/map-engine.ts
++++ b/apps/web/src/lib/engine/map-engine.ts
+@@ -1,3 +1,5 @@
++import type { ViewerBundle } from './local-view';
++import { base as siteBase } from "$app/paths";
+ import maplibregl, {
+ 	type ExpressionSpecification,
+ 	type GeoJSONSource,
+@@ -8,8 +10,7 @@ import maplibregl, {
+ import { FileSource, PMTiles, Protocol } from 'pmtiles';
+ import type {
+ 	EpistemicGrade,
+-	Place,
+-	PublishedBundle
++	Place
+ } from '@found/core/schema';
+ import {
+ 	MIN_COARSE_CORE_RADIUS,
+@@ -70,7 +71,7 @@ export interface AtlasMapDebugState {
+ 
+ export interface AtlasMapHandle {
+ 	readonly map: MapLibreMap;
+-	setData(bundle: PublishedBundle, filters?: AtlasMapFilters): void;
++	setData(bundle: ViewerBundle, filters?: AtlasMapFilters): void;
+ 	flyToPlace(place: Place, options?: { zoom?: number; duration?: number }): void;
+ 	fitToCorridors(padding?: number): void;
+ 	resetView(): void;
+@@ -653,7 +654,7 @@ function buildOfflineStyle(
+ }
+ 
+ function buildFilteredMapGeoJson(
+-	bundle: PublishedBundle,
++	bundle: ViewerBundle,
+ 	filters: AtlasMapFilters = {}
+ ): {
+ 	placesFc: GeoJSON.FeatureCollection<GeoJSON.Point>;
+@@ -904,7 +905,7 @@ export function createAtlasMap(
+ 	container: HTMLElement,
+ 	options: AtlasMapOptions = {}
+ ): AtlasMapHandle {
+-	const worldGeoJsonUrl = options.worldGeoJsonUrl ?? '/maps/world-land.geojson';
++	const worldGeoJsonUrl = options.worldGeoJsonUrl ?? siteBase + '/maps/world-land.geojson';
+ 	let currentTheme: AtlasMapTheme = options.theme ?? 'paper';
+ 	let currentProjection: AtlasMapProjection = options.projection ?? 'globe';
+ 	const defaultCenter: [number, number] = options.initialCenter ?? [-32, 39];
+@@ -913,7 +914,7 @@ export function createAtlasMap(
+ 	const protocol = ensurePmtilesProtocol();
+ 
+ 	let isReady = false;
+-	let latestBundle: PublishedBundle | null = null;
++	let latestBundle: ViewerBundle | null = null;
+ 	let latestFilters: AtlasMapFilters = {};
+ 	let hoveredPlaceId: string | null = null;
+ 	let lastCounts = { places: 0, corridors: 0, halos: 0 };
+@@ -1281,7 +1282,7 @@ export function createAtlasMap(
+ 	return {
+ 		map,
+ 
+-		setData(bundle: PublishedBundle, filters: AtlasMapFilters = {}) {
++		setData(bundle: ViewerBundle, filters: AtlasMapFilters = {}) {
+ 			latestBundle = bundle;
+ 			latestFilters = filters;
+ 			syncSources();
+diff --git a/apps/web/src/lib/engine/parse.worker.ts b/apps/web/src/lib/engine/parse.worker.ts
+index dace054..af6b888 100644
+--- a/apps/web/src/lib/engine/parse.worker.ts
++++ b/apps/web/src/lib/engine/parse.worker.ts
+@@ -3,25 +3,20 @@
+ import { unzipSync } from 'fflate';
+ import {
+ 	assertSupportedSchemaVersion,
+-	collectProtectedLivingNames,
+ 	detectGedcomEncoding,
+-	explainLivingStatuses,
+ 	parseGedcomToArchive,
+ 	projectToPublicBundle,
+-	scanner,
+ 	validatePublishedBundle,
+-	type MediaCategory,
+-	type PrivateArchive,
+-	type PublicMediaItem,
+-	type PublicPerson,
+-	type PublishedBundle
++	type PrivateArchive
+ } from '@found/core';
++import { createLocalViewerBundle, originalGedcomRecords, unrestrictedLocalGedcom, type ViewerBundle } from './local-view';
+ 
+ export interface ParseWorkerRequest {
+ 	id: number;
+ 	fileName: string;
+ 	buffer: ArrayBuffer;
+ 	referenceYear?: number;
++	publicPreview?: boolean;
+ }
+ 
+ export interface ExtractedMediaBlob {
+@@ -37,7 +32,7 @@ export interface ExtractedMediaBlob {
+ export interface ParseWorkerSuccess {
+ 	id: number;
+ 	ok: true;
+-	bundle: PublishedBundle;
++	bundle: ViewerBundle;
+ 	warnings: string[];
+ 	sourceLabel: string;
+ 	extractedMedia: ExtractedMediaBlob[];
+@@ -127,132 +122,16 @@ function normalizePath(path: string): string {
+ 		.toLowerCase();
+ }
+ 
+-function rebrand(
+-	bundle: PublishedBundle,
+-	patch: Partial<Omit<PublishedBundle, 'kind'>>
+-): PublishedBundle {
+-	return { ...bundle, ...patch } as PublishedBundle;
+-}
+-
+-// --- Strict local privacy for family bundles ---
+-
+-/**
+- * A family-passcode bundle names living relatives who consented to a family
+- * view. Local mode promises that nobody who may be alive is shown, so those
+- * people become the same opaque placeholders a public bundle carries, and every
+- * record that refers to them — or names them in its text — is withheld.
+- */
+-function redactLivingForLocalView(bundle: PublishedBundle): { bundle: PublishedBundle; redacted: number } {
+-	const named = bundle.people.filter((p) => p.isLiving && !p.isRedactedPlaceholder);
+-	if (named.length === 0) {
+-		return { bundle: rebrand(bundle, { projectionMode: 'public-strict' }), redacted: 0 };
+-	}
+-
+-	const living = new Set(bundle.people.filter((p) => p.isLiving).map((p) => p.id));
+-	// Reuse core's shared name collector (catches 3+ word short forms & variants).
+-	const scanNames = collectProtectedLivingNames(named, living).filter((n) => n.trim().length >= 4);
+-	const scan = scanNames.length > 0 ? scanner(scanNames) : null;
+-	const namesLiving = (value: unknown): boolean => {
+-		if (!scan || value === undefined) return false;
+-		const text = typeof value === 'string' ? value : JSON.stringify(value);
+-		// Only the name rule matters here: every string already passed the
+-		// validator's own scan for addresses, phone numbers and the like.
+-		return scan(text).findings.some((f) => f.kind === 'living_name');
+-	};
+-	const touchesLiving = (ids: string[] | undefined) => ids?.some((id) => living.has(id)) ?? false;
+-
+-	const sources = bundle.sources.filter((s) => !touchesLiving(s.personIds) && !namesLiving(s));
+-	const sourceIds = new Set(sources.map((s) => s.id));
+-	const refs = (ids: string[] | undefined) => ids?.filter((id) => sourceIds.has(id));
+-
+-	const people: PublicPerson[] = bundle.people.map((p) => {
+-		if (p.isLiving) {
+-			return {
+-				id: p.id,
+-				generation: p.generation,
+-				ahnentafel: p.ahnentafel,
+-				displayName: 'Living Relative',
+-				isLiving: true,
+-				isRedactedPlaceholder: true,
+-				epistemic: 'candidate',
+-				confidence: 'unverified',
+-				researchStatus: 'living'
+-			};
+-		}
+-		const next: PublicPerson = { ...p, sourceIds: refs(p.sourceIds) };
+-		for (const key of ['summary', 'warmWith', 'notableHighlight', 'occupation'] as const) {
+-			if (namesLiving(next[key])) delete next[key];
+-		}
+-		if (next.significance && namesLiving(next.significance)) delete next.significance;
+-		next.tags = next.tags?.filter((t) => !namesLiving(t));
+-		next.contradictions = next.contradictions
+-			?.filter((c) => !namesLiving(c))
+-			.map((c) => ({ ...c, sourceIds: refs(c.sourceIds) }));
+-		return next;
+-	});
+-
+-	const relationships = bundle.relationships.map((r) =>
+-		living.has(r.fromId) || living.has(r.toId)
+-			? { id: r.id, fromId: r.fromId, toId: r.toId, kind: r.kind, epistemic: r.epistemic }
+-			: { ...r, sourceIds: refs(r.sourceIds) }
+-	);
+-	const events = bundle.events
+-		.filter((e) => !touchesLiving(e.personIds) && !namesLiving(e.description) && !namesLiving(e.placeLabel))
+-		.map((e) => ({ ...e, sourceIds: refs(e.sourceIds) }));
+-	const media = bundle.media
+-		.filter((m) => !touchesLiving(m.mentions) && !namesLiving(m.caption) && !namesLiving(m.src))
+-		.map((m) => (m.sourceId && !sourceIds.has(m.sourceId) ? { ...m, sourceId: undefined } : m));
+-	const stories = bundle.stories.filter((s) => !touchesLiving(s.personIds) && !namesLiving(s));
+-	const mysteries = bundle.mysteries.filter((m) => !living.has(m.personId) && !namesLiving(m));
+-	const corridors = bundle.corridors.flatMap((c) => {
+-		if (!touchesLiving(c.personIds)) return [c];
+-		const personIds = c.personIds.filter((id) => !living.has(id));
+-		return personIds.length > 0 ? [{ ...c, personIds, count: personIds.length }] : [];
+-	});
+-
+-	const safeTitle = namesLiving(bundle.title) ? 'Imported Family Archive' : bundle.title;
+-	const safeSubtitle = namesLiving(bundle.subtitle) ? undefined : bundle.subtitle;
+-
+-	const redacted = rebrand(bundle, {
+-		projectionMode: 'public-strict',
+-		title: safeTitle,
+-		subtitle: safeSubtitle,
+-		people,
+-		relationships,
+-		events,
+-		sources,
+-		media,
+-		stories,
+-		mysteries,
+-		corridors,
+-		stats: {
+-			...bundle.stats,
+-			livingRedactedCount: living.size,
+-			eventCount: events.length,
+-			sourceCount: sources.length,
+-			mediaCount: media.length,
+-			storyCount: stories.length,
+-			mysteryCount: mysteries.length
+-		}
+-	});
+-	// Round-trip through JSON so stripped `undefined` keys cannot trip the
+-	// validator, then let it prove no living person is left unredacted.
+-	return {
+-		bundle: validatePublishedBundle(JSON.parse(JSON.stringify(redacted))),
+-		redacted: named.length
+-	};
+-}
+-
+ // --- JSON & GEDCOM payloads ---
+ 
+ interface ParsedPayload {
+-	bundle: PublishedBundle;
++	bundle: ViewerBundle;
+ 	warnings: string[];
+ 	/** Media ids keyed by the normalized archive path they expect. */
+ 	wanted: Map<string, string[]>;
+ }
+ 
+-function wantedFromBundle(bundle: PublishedBundle): Map<string, string[]> {
++function wantedFromBundle(bundle: ViewerBundle): Map<string, string[]> {
+ 	const wanted = new Map<string, string[]>();
+ 	for (const item of bundle.media) {
+ 		if (/^[a-z][a-z0-9+.-]*:/i.test(item.src)) continue;
+@@ -264,25 +143,7 @@ function wantedFromBundle(bundle: PublishedBundle): Map<string, string[]> {
+ 	return wanted;
+ }
+ 
+-function protectionNotice(archive: PrivateArchive, referenceYear: number): string | null {
+-	const total = archive.people.length;
+-	const decisions = explainLivingStatuses(archive, referenceYear);
+-	let protectedCount = 0;
+-	let presumedCount = 0;
+-	for (const decision of decisions.values()) {
+-		if (!decision.protected) continue;
+-		protectedCount++;
+-		if (decision.status === 'presumed_living' && decision.reason !== 'restricted') presumedCount++;
+-	}
+-	if (protectedCount === 0) return null;
+-	const head = `${protectedCount} of ${total} ${total === 1 ? 'person has' : 'people have'} protected details`;
+-	if (presumedCount > 0) {
+-		return `${head} (${presumedCount} without a death record who could be 110 or younger). To show a deceased ancestor, record their death (a date or DEAT Y) in your genealogy app and reopen.`;
+-	}
+-	return `${head} (marked living or private).`;
+-}
+-
+-function parseJsonPayload(text: string, fileName: string, referenceYear: number): ParsedPayload {
++function parseJsonPayload(text: string, fileName: string, referenceYear: number, publicPreview = false): ParsedPayload {
+ 	const parsed = JSON.parse(text) as Record<string, unknown>;
+ 	if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+ 		throw new Error(`File "${fileName}" does not contain a valid JSON object.`);
+@@ -291,147 +152,34 @@ function parseJsonPayload(text: string, fileName: string, referenceYear: number)
+ 	assertSupportedSchemaVersion(parsed.schemaVersion);
+ 
+ 	if (parsed.kind === 'published-bundle') {
+-		const validated = validatePublishedBundle(parsed);
+-		if (validated.projectionMode !== 'family-passcode') {
+-			return { bundle: validated, warnings: [], wanted: wantedFromBundle(validated) };
+-		}
+-		const { bundle, redacted } = redactLivingForLocalView(validated);
+-		return {
+-			bundle,
+-			warnings:
+-				redacted > 0
+-					? [
+-							`This family bundle named ${redacted} living ${redacted === 1 ? 'relative' : 'relatives'}. Local mode shows them as “Protected relative” and withholds records about them.`
+-						]
+-					: [],
+-			wanted: wantedFromBundle(bundle)
+-		};
+-	}
+-
+-	if (parsed.kind === 'private-archive') {
+-		const archive = parsed as unknown as PrivateArchive;
+-		const bundle = projectToPublicBundle(archive, {
+-			mode: 'public-strict',
+-			referenceYear,
+-			keepRedactedPlaceholders: true
+-		});
+-		const notice = protectionNotice(archive, referenceYear);
+-		return {
+-			bundle,
+-			warnings: notice ? [notice] : [],
+-			wanted: wantedFromBundle(bundle)
+-		};
+-	}
++        const bundle = validatePublishedBundle(parsed);
++        if (publicPreview && bundle.projectionMode !== 'public-strict') {
++            throw new Error('To preview public visibility, open the original GEDCOM or private archive rather than a family-passcode export.');
++        }
++        const warnings = bundle.stats.livingRedactedCount > 0
++          ? ['This file was already privacy-filtered. Open the original GEDCOM or private archive to see all available names and facts.'] : [];
++        return { bundle, warnings, wanted: wantedFromBundle(bundle) };
++    }
++    if (parsed.kind === 'private-archive') {
++        const archive = parsed as unknown as PrivateArchive;
++        const bundle = publicPreview ? projectToPublicBundle(archive, {mode: 'public-strict', referenceYear, keepRedactedPlaceholders: true}) : createLocalViewerBundle(archive, referenceYear);
++        return {bundle, warnings: publicPreview ? ['Public-safe preview: private names and unreviewed details are withheld. Nothing is published.'] : [], wanted: wantedFromBundle(bundle)};
++    }
+ 
+ 	throw new Error(
+ 		`Unsupported JSON kind "${String(parsed.kind)}". Expected "published-bundle" or "private-archive".`
+ 	);
+ }
+ 
+-interface GedcomObject {
+-	file: string;
+-	title?: string;
+-	primary: boolean;
+-	/** INDI pointers (without the @s) this object is attached to. */
+-	people: Set<string>;
+-}
+-
+-function guessCategory(label: string, mimeType: string): MediaCategory {
+-	if (/census/i.test(label)) return 'census';
+-	if (/grave|headstone|tomb|cemetery|burial/i.test(label)) return 'headstone';
+-	if (/obit/i.test(label)) return 'obituary';
+-	if (/military|draft|army|navy|regiment|enlist|pension/i.test(label)) return 'military';
+-	if (/birth|baptis|christen|marriage|death|certificate|register|licen[cs]e/i.test(label)) return 'vital-record';
+-	return mimeType === 'application/pdf' ? 'document' : 'portrait';
+-}
+-
+-function parseGedcomPayload(text: string, fileName: string, referenceYear: number): ParsedPayload {
+-	const rawResult = parseGedcomToArchive(text, {
+-		title: fileName.replace(/\.(ged|gdz|zip)$/i, '') || 'Imported Family Tree'
+-	}) as PrivateArchive | { archive: PrivateArchive; warnings?: string[] };
+-
+-	const archive = 'archive' in rawResult ? rawResult.archive : rawResult;
+-	const parserWarnings =
+-		'warnings' in rawResult && Array.isArray(rawResult.warnings) ? rawResult.warnings : [];
+-
+-	let bundle = projectToPublicBundle(archive, {
+-		mode: 'public-strict',
+-		referenceYear,
+-		keepRedactedPlaceholders: true
+-	});
+-
+-	const notice = protectionNotice(archive, referenceYear);
+-	const warnings = [...(notice ? [notice] : []), ...parserWarnings];
+-	// Should the projection itself ever publish GEDCOM media, it is the authority.
+-	if (bundle.media.length > 0) return { bundle, warnings, wanted: wantedFromBundle(bundle) };
+-
+-	// GEDCOM pictures: rely exclusively on core's parsed archive.media (which already
+-	// enforces RESN CONFIDENTIAL/PRIVACY). Aggregate mentions across all entries pointing
+-	// to the same normalized file path so any file shared with a living or restricted
+-	// person is withheld completely.
+-	const wanted = new Map<string, string[]>();
+-	const grouped = new Map<
+-		string,
+-		{ src: string; caption: string; category: MediaCategory; mimeType: string; mentions: Set<string> }
+-	>();
+-	for (const m of archive.media) {
+-		const key = normalizePath(m.src);
+-		const mimeType = MIME_BY_EXT[getExtension(m.src)];
+-		if (!key || !mimeType) continue;
+-		const existing = grouped.get(key);
+-		if (existing) {
+-			for (const pid of m.mentions) existing.mentions.add(pid);
+-		} else {
+-			grouped.set(key, {
+-				src: m.src,
+-				caption: m.privateCaption || m.src,
+-				category: m.category,
+-				mimeType,
+-				mentions: new Set(m.mentions)
+-			});
+-		}
+-	}
+-	if (grouped.size === 0) return { bundle, warnings, wanted };
+-
+-	const shown = new Map(
+-		bundle.people.filter((p) => !p.isLiving && !p.isRedactedPlaceholder).map((p) => [p.id, p])
+-	);
+-	const hiddenIds = new Set(archive.people.filter((p) => !shown.has(p.id)).map((p) => p.id));
+-	const withheld = collectProtectedLivingNames(archive.people, hiddenIds).filter(
+-		(n) => n.trim().length >= 4
+-	);
+-	const scan = scanner(withheld);
+-
+-	const media: PublicMediaItem[] = [];
+-	for (const [key, entry] of grouped) {
+-		const mentions = [...entry.mentions];
+-		if (mentions.length === 0 || !mentions.every((id) => shown.has(id))) continue;
+-		const basename = entry.src.replace(/\\/g, '/').split('/').pop() ?? entry.src;
+-		const label = entry.caption.trim() || basename;
+-		const subject = shown.get(mentions[0]!)!.displayName;
+-		const category = entry.category || guessCategory(label, entry.mimeType);
+-		const fallback =
+-			entry.mimeType === 'application/pdf' ? `Document — ${subject}` : `Photograph — ${subject}`;
+-		const item: PublicMediaItem = {
+-			id: `m_local_${media.length + 1}`,
+-			category,
+-			src: entry.src,
+-			mimeType: entry.mimeType,
+-			caption: scan(label).clean ? label : fallback,
+-			mentions
+-		};
+-		media.push(item);
+-		wanted.set(key, [item.id]);
+-	}
+-
+-	if (media.length > 0) {
+-		bundle = rebrand(bundle, {
+-			media,
+-			stats: { ...bundle.stats, mediaCount: media.length }
+-		});
+-	}
+-
+-	return { bundle, warnings, wanted };
++function parseGedcomPayload(text: string, fileName: string, referenceYear: number, publicPreview = false): ParsedPayload {
++    const rawResult = parseGedcomToArchive(publicPreview ? text : unrestrictedLocalGedcom(text), {
++        title: fileName.replace(/\.(ged|gdz|zip)$/i, '') || 'Imported Family Tree'
++    }) as PrivateArchive | { archive: PrivateArchive; warnings?: string[] };
++    const archive = 'archive' in rawResult ? rawResult.archive : rawResult;
++    const warnings = 'warnings' in rawResult && Array.isArray(rawResult.warnings) ? [...rawResult.warnings] : [];
++    if (publicPreview) warnings.unshift('Public-safe preview: living and restricted relatives, unreviewed notes and other private fields are withheld. Nothing is published.');
++    const bundle = publicPreview ? projectToPublicBundle(archive, {mode: 'public-strict', referenceYear, keepRedactedPlaceholders: true}) : createLocalViewerBundle(archive, referenceYear, originalGedcomRecords(text));
++    return {bundle, warnings, wanted: wantedFromBundle(bundle)};
+ }
+ 
+ // --- ZIP containers (.gdz / .zip) ---
+@@ -495,8 +243,8 @@ function processZip(req: ParseWorkerRequest, bytes: Uint8Array, referenceYear: n
+ 	const isGed = getExtension(dataEntry.name) === '.ged';
+ 	const decoded = decodeTextBytes(dataBytes, isGed);
+ 	const parsed = isGed
+-		? parseGedcomPayload(decoded.text, req.fileName, referenceYear)
+-		: parseJsonPayload(decoded.text, dataEntry.name, referenceYear);
++		? parseGedcomPayload(decoded.text, req.fileName, referenceYear, req.publicPreview)
++		: parseJsonPayload(decoded.text, dataEntry.name, referenceYear, req.publicPreview);
+ 	const { bundle, wanted } = parsed;
+ 	const warnings = [...decoded.warnings, ...parsed.warnings];
+ 
+@@ -546,7 +294,7 @@ function processZip(req: ParseWorkerRequest, bytes: Uint8Array, referenceYear: n
+ 	};
+ }
+ 
+-function processBuffer(req: ParseWorkerRequest): ParseWorkerSuccess {
++export function processBuffer(req: ParseWorkerRequest): ParseWorkerSuccess {
+ 	const referenceYear = req.referenceYear ?? new Date().getUTCFullYear();
+ 	const bytes = new Uint8Array(req.buffer);
+ 	const ext = getExtension(req.fileName);
+@@ -564,17 +312,17 @@ function processBuffer(req: ParseWorkerRequest): ParseWorkerSuccess {
+ 
+ 	if (ext === '.ged') {
+ 		const decoded = decodeTextBytes(bytes, true);
+-		const res = parseGedcomPayload(decoded.text, req.fileName, referenceYear);
++		const res = parseGedcomPayload(decoded.text, req.fileName, referenceYear, req.publicPreview);
+ 		return done({ ...res, warnings: [...decoded.warnings, ...res.warnings] });
+ 	}
+-	if (ext === '.json') return done(parseJsonPayload(decodeTextBytes(bytes).text, req.fileName, referenceYear));
++	if (ext === '.json') return done(parseJsonPayload(decodeTextBytes(bytes).text, req.fileName, referenceYear, req.publicPreview));
+ 
+ 	// Sniff content if extension is non-standard
+ 	const sniffedText = decodeTextBytes(bytes).text.trimStart();
+-	if (sniffedText.startsWith('{')) return done(parseJsonPayload(sniffedText, req.fileName, referenceYear));
++	if (sniffedText.startsWith('{')) return done(parseJsonPayload(sniffedText, req.fileName, referenceYear, req.publicPreview));
+ 	if (sniffedText.startsWith('0 HEAD') || /\n0 @[^@]+@ INDI/.test(sniffedText)) {
+ 		const decoded = decodeTextBytes(bytes, true);
+-		const res = parseGedcomPayload(decoded.text, req.fileName, referenceYear);
++		const res = parseGedcomPayload(decoded.text, req.fileName, referenceYear, req.publicPreview);
+ 		return done({ ...res, warnings: [...decoded.warnings, ...res.warnings] });
+ 	}
+ 
+@@ -583,7 +331,7 @@ function processBuffer(req: ParseWorkerRequest): ParseWorkerSuccess {
+ 	);
+ }
+ 
+-self.addEventListener('message', (event: MessageEvent<ParseWorkerRequest>) => {
++if (typeof self !== 'undefined' && typeof self.addEventListener === 'function') self.addEventListener('message', (event: MessageEvent<ParseWorkerRequest>) => {
+ 	const req = event.data;
+ 	try {
+ 		const result = processBuffer(req);
+diff --git a/apps/web/src/lib/engine/tree-layout.ts b/apps/web/src/lib/engine/tree-layout.ts
+index c21407d..a6cc7f0 100644
+--- a/apps/web/src/lib/engine/tree-layout.ts
++++ b/apps/web/src/lib/engine/tree-layout.ts
+@@ -1,6 +1,6 @@
++import type { ViewerBundle } from './local-view';
+ import type {
+ 	EpistemicGrade,
+-	PublishedBundle,
+ 	PublicPerson,
+ 	Relationship,
+ 	RelationshipKind
+@@ -23,7 +23,7 @@ export interface FanGeometry {
+ export interface TreeDisplayNode {
+ 	/** Unique occurrence ID (distinct from canonical personId when pedigree collapse occurs) */
+ 	occurrenceId: string;
+-	/** Canonical person ID from PublishedBundle */
++	/** Canonical person ID from ViewerBundle */
+ 	personId: string;
+ 	person: PublicPerson;
+ 	/** Signed generation relative to focal root: +1 parents, +2 grandparents, 0 root, -1 children */
+@@ -201,7 +201,7 @@ function sexRank(sex?: 'M' | 'F' | 'U'): number {
+ 	return 2;
+ }
+ 
+-function buildGraphIndex(bundle: PublishedBundle): GraphIndex {
++function buildGraphIndex(bundle: ViewerBundle): GraphIndex {
+ 	const personMap = new Map<string, PublicPerson>();
+ 	for (const p of bundle.people) {
+ 		personMap.set(p.id, p);
+@@ -442,7 +442,7 @@ function inferLineageSide(
+ }
+ 
+ export function findRelationshipPath(
+-	bundle: PublishedBundle,
++	bundle: ViewerBundle,
+ 	fromId: string,
+ 	toId: string
+ ): RelationshipPathResult {
+@@ -791,7 +791,7 @@ function buildOccurrenceIndex(nodes: TreeDisplayNode[]): Record<string, string[]
+ }
+ 
+ export function computeTreeLayout(
+-	bundle: PublishedBundle,
++	bundle: ViewerBundle,
+ 	options: TreeLayoutOptions
+ ): TreeLayoutResult {
+ 	const index = buildGraphIndex(bundle);
+diff --git a/apps/web/src/lib/engine/worker-loader.ts b/apps/web/src/lib/engine/worker-loader.ts
+index f877499..be4b3c3 100644
+--- a/apps/web/src/lib/engine/worker-loader.ts
++++ b/apps/web/src/lib/engine/worker-loader.ts
+@@ -1,4 +1,4 @@
+-import { validatePublishedBundle, type PublishedBundle } from '@found/core';
++import type { ViewerBundle } from './local-view';
+ import type {
+ 	ExtractedMediaBlob,
+ 	ParseWorkerRequest,
+@@ -6,12 +6,7 @@ import type {
+ } from './parse.worker';
+ 
+ export interface LoadedLocalBundleResult {
+-	bundle: PublishedBundle;
+-	/**
+-	 * The same archive without its session-only `blob:` media: the copy that can
+-	 * be written to disk and validated again on a later visit.
+-	 */
+-	persistableBundle: PublishedBundle;
++	bundle: ViewerBundle;
+ 	/** Pictures read out of a .gdz/.zip, which live only as long as this tab. */
+ 	sessionMediaCount: number;
+ 	warnings: string[];
+@@ -19,7 +14,7 @@ export interface LoadedLocalBundleResult {
+ }
+ 
+ export interface OpfsSavedArchive {
+-	bundle: PublishedBundle;
++	file: File;
+ 	sourceLabel: string;
+ 	savedAt: string;
+ }
+@@ -65,12 +60,12 @@ export function disposeParseWorker(): void {
+ 	revokeActiveMediaUrls();
+ }
+ 
+-function withMedia(bundle: PublishedBundle, media: PublishedBundle['media']): PublishedBundle {
++function withMedia(bundle: ViewerBundle, media: ViewerBundle['media']): ViewerBundle {
+ 	return {
+ 		...bundle,
+ 		media,
+ 		stats: { ...bundle.stats, mediaCount: media.length }
+-	} as PublishedBundle;
++	} as ViewerBundle;
+ }
+ 
+ /**
+@@ -79,9 +74,9 @@ function withMedia(bundle: PublishedBundle, media: PublishedBundle['media']): Pu
+  * hosted family site, so it is dropped rather than fetched.
+  */
+ function attachExtractedMediaUrls(
+-	bundle: PublishedBundle,
++	bundle: ViewerBundle,
+ 	extractedMedia: ExtractedMediaBlob[]
+-): PublishedBundle {
++): ViewerBundle {
+ 	revokeActiveMediaUrls();
+ 
+ 	const local = new Map<string, { src: string; mimeType: string }>();
+@@ -108,7 +103,7 @@ function attachExtractedMediaUrls(
+  * Parses a dropped local File (.json, .ged, or .gdz) completely off the main thread
+  * inside a Web Worker with zero network requests.
+  */
+-export async function loadBundleFromFile(file: File): Promise<LoadedLocalBundleResult> {
++export async function loadBundleFromFile(file: File, publicPreview = false): Promise<LoadedLocalBundleResult> {
+ 	if (file.size > MAX_LOCAL_FILE_BYTES) {
+ 		throw new Error(
+ 			`"${file.name}" is larger than ${Math.round(MAX_LOCAL_FILE_BYTES / (1024 * 1024))} MB, the most local mode will open.`
+@@ -143,6 +138,7 @@ export async function loadBundleFromFile(file: File): Promise<LoadedLocalBundleR
+ 		const request: ParseWorkerRequest = {
+ 			id,
+ 			fileName: file.name,
++			publicPreview,
+ 			buffer,
+ 			referenceYear: new Date().getUTCFullYear()
+ 		};
+@@ -153,11 +149,11 @@ export async function loadBundleFromFile(file: File): Promise<LoadedLocalBundleR
+ 		throw new Error(response.error);
+ 	}
+ 
+-	const bundle = attachExtractedMediaUrls(response.bundle, response.extractedMedia);
++	const strippedSources = response.bundle.sources.map(({url, ...source}) => ({...source, citation: [source.citation, url].filter(Boolean).join("\n")}));
++	const bundle = attachExtractedMediaUrls({...response.bundle, sources: strippedSources} as ViewerBundle, response.extractedMedia);
+ 
+ 	return {
+ 		bundle,
+-		persistableBundle: withMedia(response.bundle, []),
+ 		sessionMediaCount: bundle.media.length,
+ 		warnings: response.warnings,
+ 		sourceLabel: response.sourceLabel
+@@ -168,6 +164,7 @@ export async function loadBundleFromFile(file: File): Promise<LoadedLocalBundleR
+ 
+ const OPFS_DIR_NAME = 'found-local-archive';
+ const OPFS_BUNDLE_FILE = 'published-bundle.json';
++const OPFS_SOURCE_FILE = 'original-file';
+ const OPFS_META_FILE = 'meta.json';
+ 
+ export function isOpfsSupported(): boolean {
+@@ -189,21 +186,21 @@ async function getOpfsArchiveDir(create: boolean): Promise<FileSystemDirectoryHa
+ }
+ 
+ export async function saveToOpfs(
+-	bundle: PublishedBundle,
++	file: File,
+ 	sourceLabel: string
+ ): Promise<boolean> {
+ 	const dir = await getOpfsArchiveDir(true);
+ 	if (!dir) return false;
+ 	try {
+-		const bundleHandle = await dir.getFileHandle(OPFS_BUNDLE_FILE, { create: true });
++		const bundleHandle = await dir.getFileHandle(OPFS_SOURCE_FILE, { create: true });
+ 		const bundleWritable = await bundleHandle.createWritable();
+-		await bundleWritable.write(JSON.stringify(bundle));
++		await bundleWritable.write(file);
+ 		await bundleWritable.close();
+ 
+ 		const metaHandle = await dir.getFileHandle(OPFS_META_FILE, { create: true });
+ 		const metaWritable = await metaHandle.createWritable();
+ 		await metaWritable.write(
+-			JSON.stringify({ sourceLabel, savedAt: new Date().toISOString() })
++			JSON.stringify({ sourceLabel, fileName: file.name, savedAt: new Date().toISOString() })
+ 		);
+ 		await metaWritable.close();
+ 		return true;
+@@ -216,27 +213,23 @@ export async function loadFromOpfs(): Promise<OpfsSavedArchive | null> {
+ 	const dir = await getOpfsArchiveDir(false);
+ 	if (!dir) return null;
+ 	try {
+-		const bundleHandle = await dir.getFileHandle(OPFS_BUNDLE_FILE);
+-		const bundleFile = await bundleHandle.getFile();
+-		const parsed = JSON.parse(await bundleFile.text()) as unknown;
+-		const bundle = validatePublishedBundle(parsed);
+-
+-		let sourceLabel = 'Saved local archive';
+-		let savedAt = bundle.generatedAt;
+-		try {
+-			const metaHandle = await dir.getFileHandle(OPFS_META_FILE);
+-			const metaFile = await metaHandle.getFile();
+-			const meta = JSON.parse(await metaFile.text()) as {
+-				sourceLabel?: string;
+-				savedAt?: string;
+-			};
+-			if (typeof meta.sourceLabel === 'string') sourceLabel = meta.sourceLabel;
+-			if (typeof meta.savedAt === 'string') savedAt = meta.savedAt;
+-		} catch {
+-			// Meta file optional
+-		}
+-
+-		return { bundle, sourceLabel, savedAt };
++        let sourceLabel = 'Saved local archive';
++        let savedAt = '';
++        let fileName = 'restored.json';
++        try {
++            const metaHandle = await dir.getFileHandle(OPFS_META_FILE);
++            const meta = JSON.parse(await (await metaHandle.getFile()).text());
++            if (typeof meta.sourceLabel === 'string') sourceLabel = meta.sourceLabel;
++            if (typeof meta.savedAt === 'string') savedAt = meta.savedAt;
++            if (typeof meta.fileName === 'string') fileName = meta.fileName;
++        } catch { /* Optional legacy metadata. */ }
++        let blob: File;
++        try { blob = await (await dir.getFileHandle(OPFS_SOURCE_FILE)).getFile(); }
++        catch {
++            blob = await (await dir.getFileHandle(OPFS_BUNDLE_FILE)).getFile();
++            fileName = 'restored.json';
++        }
++        return { file: new File([blob], fileName), sourceLabel, savedAt };
+ 	} catch {
+ 		return null;
+ 	}
+diff --git a/apps/web/src/lib/stores/archive.svelte.ts b/apps/web/src/lib/stores/archive.svelte.ts
+index d7bc4c8..d506704 100644
+--- a/apps/web/src/lib/stores/archive.svelte.ts
++++ b/apps/web/src/lib/stores/archive.svelte.ts
+@@ -1,3 +1,5 @@
++import type { ViewerBundle } from '$lib/engine/local-view';
++import { base as siteBase } from "$app/paths";
+ import {
+ 	createDemoBundle,
+ 	validatePublishedBundle,
+@@ -157,8 +159,10 @@ export class ArchiveStore {
+ 	// Raw on purpose: a bundle is replaced whole, never edited in place, and the
+ 	// derived views walk it millions of times. Deep proxies made significance
+ 	// ranking on a 450-person archive take seconds instead of milliseconds.
+-	bundle = $state.raw<PublishedBundle | null>(null);
++	bundle = $state.raw<ViewerBundle | null>(null);
+ 	sourceKind = $state<ArchiveSourceKind>('demo');
++    localPublicPreview = $state(false);
++    private localSourceFile: File | null = null;
+ 	sourceLabel = $state<string>('');
+ 	loading = $state<boolean>(false);
+ 	error = $state<string | null>(null);
+@@ -393,6 +397,13 @@ export class ArchiveStore {
+ 		if (typeof window === 'undefined') return;
+ 		try {
+ 			const url = new URL(window.location.href);
++            if (this.sourceKind === 'local-file') {
++                const next = new URLSearchParams();
++                if (this.activeView !== 'overview') next.set('view', this.activeView);
++                if (this.activeView === 'tree' && this.treeMode !== 'hourglass') next.set('mode', this.treeMode);
++                window.history.replaceState(null, '', siteBase + '/' + (next.size ? '?' + next.toString() : ''));
++                return;
++            }
+ 			// Preserve `?data=` if present
+ 			const dataOverride = url.searchParams.get('data');
+ 			const nextParams = new URLSearchParams();
+@@ -453,7 +464,7 @@ export class ArchiveStore {
+ 	}
+ 
+ 	private applyBundle(
+-		bundle: PublishedBundle,
++		bundle: ViewerBundle,
+ 		sourceKind: ArchiveSourceKind,
+ 		sourceLabel: string,
+ 		warnings: string[] = []
+@@ -462,6 +473,7 @@ export class ArchiveStore {
+ 		bundle = withAncestralLines(bundle);
+ 		this.bundle = bundle;
+ 		this.sourceKind = sourceKind;
++        if (sourceKind !== 'local-file') { this.localSourceFile = null; this.localPublicPreview = false; }
+ 		this.sourceLabel = sourceLabel;
+ 		this.warnings = warnings;
+ 		this.error = null;
+@@ -516,22 +528,22 @@ export class ArchiveStore {
+ 			}
+ 
+ 			if (import.meta.env.DEV) {
+-				const localPreview = await fetchValidatedBundle('/local-preview/published-bundle.json');
++				const localPreview = await fetchValidatedBundle(siteBase + '/local-preview/published-bundle.json');
+ 				if (localPreview) {
+-					this.applyBundle(localPreview, 'family', '/local-preview/published-bundle.json');
++					this.applyBundle(localPreview, 'family', siteBase + '/local-preview/published-bundle.json');
+ 					return;
+ 				}
+ 			}
+ 
+-			const family = await fetchValidatedBundle('/family/published-bundle.json');
++			const family = await fetchValidatedBundle(siteBase + '/family/published-bundle.json');
+ 			if (family) {
+-				this.applyBundle(family, 'family', '/family/published-bundle.json');
++				this.applyBundle(family, 'family', siteBase + '/family/published-bundle.json');
+ 				return;
+ 			}
+ 
+-			const staticDemo = await fetchValidatedBundle('/demo/published-bundle.json');
++			const staticDemo = await fetchValidatedBundle(siteBase + '/demo/published-bundle.json');
+ 			if (staticDemo) {
+-				this.applyBundle(staticDemo, 'demo', '/demo/published-bundle.json');
++				this.applyBundle(staticDemo, 'demo', siteBase + '/demo/published-bundle.json');
+ 				return;
+ 			}
+ 
+@@ -552,18 +564,18 @@ export class ArchiveStore {
+ 
+ 	async loadLocalFile(
+ 		file: File,
+-		options: { persistToOpfs?: boolean } = {}
++		options: { persistToOpfs?: boolean; publicPreview?: boolean } = {}
+ 	): Promise<boolean> {
+ 		this.loading = true;
+ 		this.error = null;
+ 		try {
+-			const result = await loadBundleFromFile(file);
++			const result = await loadBundleFromFile(file, options.publicPreview);
++            this.localSourceFile = file;
++            this.localPublicPreview = !!options.publicPreview;
+ 			this.applyBundle(result.bundle, 'local-file', result.sourceLabel, result.warnings);
+ 			this.lastOpfsSaveSucceeded = false;
+ 			if (options.persistToOpfs && this.opfsAvailable) {
+-				// `blob:` pictures die with the tab and would fail validation on the
+-				// way back in, so the saved copy is the archive without them.
+-				const saved = await saveToOpfs(result.persistableBundle, result.sourceLabel);
++				const saved = await saveToOpfs(file, result.sourceLabel);
+ 				this.lastOpfsSaveSucceeded = saved;
+ 				if (saved) this.hasOpfsSaved = true;
+ 			}
+@@ -578,6 +590,11 @@ export class ArchiveStore {
+ 		}
+ 	}
+ 
++    async setLocalPublicPreview(enabled: boolean): Promise<boolean> {
++        if (!this.localSourceFile || this.sourceKind !== 'local-file') return false;
++        return this.loadLocalFile(this.localSourceFile, {publicPreview: enabled});
++    }
++
+ 	async restoreFromOpfs(): Promise<boolean> {
+ 		this.loading = true;
+ 		this.error = null;
+@@ -587,18 +604,11 @@ export class ArchiveStore {
+ 				this.hasOpfsSaved = false;
+ 				return false;
+ 			}
+-			revokeActiveMediaUrls();
+-			// Re-run restored OPFS bundles through the local worker pipeline so older
+-			// saved snapshots cannot bypass strict local re-redaction or hosted-media stripping.
+-			let restoredBundle = saved.bundle;
+-			if (restoredBundle.projectionMode !== 'public-strict' || restoredBundle.media.length > 0) {
+-				const file = new File([JSON.stringify(restoredBundle)], 'restored.json', {
+-					type: 'application/json'
+-				});
+-				const sanitized = await loadBundleFromFile(file);
+-				restoredBundle = sanitized.bundle;
+-			}
+-			this.applyBundle(restoredBundle, 'local-file', `${saved.sourceLabel} (local browser storage)`);
++            const restored = await loadBundleFromFile(saved.file);
++            this.localSourceFile = saved.file;
++            this.localPublicPreview = false;
++            this.applyBundle(restored.bundle, 'local-file', `${saved.sourceLabel} (local browser storage)`, restored.warnings);
++            this.syncUrl();
+ 			this.hasOpfsSaved = true;
+ 			return true;
+ 		} catch (err) {
+diff --git a/apps/web/src/lib/ui/format.ts b/apps/web/src/lib/ui/format.ts
+index 916e007..faa0beb 100644
+--- a/apps/web/src/lib/ui/format.ts
++++ b/apps/web/src/lib/ui/format.ts
+@@ -1,3 +1,4 @@
++import type { ViewerBundle } from '../engine/local-view';
+ import type {
+ 	EpistemicGrade,
+ 	EventKind,
+@@ -6,8 +7,7 @@ import type {
+ 	Place,
+ 	PublicMediaItem,
+ 	PublicPerson,
+-	PublishedBundle,
+-	ResearchStatus,
++		ResearchStatus,
+ 	SourceTier
+ } from '@found/core/schema';
+ import {
+@@ -346,7 +346,7 @@ const confidenceCache = new WeakMap<object, Map<string, NodeConfidenceStrength>>
+ 
+ export function confidenceFor(
+ 	person: PublicPerson,
+-	bundle: PublishedBundle
++	bundle: ViewerBundle
+ ): NodeConfidenceStrength {
+ 	let byId = confidenceCache.get(bundle);
+ 	if (!byId) {
+@@ -363,7 +363,7 @@ export function confidenceFor(
+ 
+ const peopleCache = new WeakMap<object, Map<string, PublicPerson>>();
+ 
+-export function peopleById(bundle: PublishedBundle): Map<string, PublicPerson> {
++export function peopleById(bundle: ViewerBundle): Map<string, PublicPerson> {
+ 	let map = peopleCache.get(bundle);
+ 	if (!map) {
+ 		map = new Map(bundle.people.map((p) => [p.id, p]));
+diff --git a/apps/web/src/lib/ui/lines.ts b/apps/web/src/lib/ui/lines.ts
+index 8571acd..5ff8520 100644
+--- a/apps/web/src/lib/ui/lines.ts
++++ b/apps/web/src/lib/ui/lines.ts
+@@ -1,4 +1,5 @@
+-import type { PublicPerson, PublishedBundle } from '@found/core/schema';
++import type { ViewerBundle } from '../engine/local-view';
++import type { PublicPerson } from '@found/core/schema';
+ import { cleanName } from './format';
+ 
+ /** Birth surname as a reader would say it: "Ada Jane (Finch) Harrow" → "Finch". */
+@@ -20,7 +21,7 @@ function birthSurname(person: PublicPerson): string | null {
+  * returned untouched, and the result is always a new object — the input bundle
+  * (and anything persisted from it) is never mutated.
+  */
+-export function withAncestralLines(bundle: PublishedBundle): PublishedBundle {
++export function withAncestralLines(bundle: ViewerBundle): ViewerBundle {
+ 	if (bundle.people.some((p) => p.branch?.trim())) return bundle;
+ 
+ 	const people = new Map(bundle.people.map((p) => [p.id, p]));
+diff --git a/apps/web/src/lib/ui/portraits.svelte.ts b/apps/web/src/lib/ui/portraits.svelte.ts
+index a27f42c..0992597 100644
+--- a/apps/web/src/lib/ui/portraits.svelte.ts
++++ b/apps/web/src/lib/ui/portraits.svelte.ts
+@@ -1,5 +1,6 @@
++import type { ViewerBundle } from '../engine/local-view';
+ import { SvelteSet } from 'svelte/reactivity';
+-import type { PublicMediaItem, PublishedBundle } from '@found/core/schema';
++import type { PublicMediaItem } from '@found/core/schema';
+ import { isPdf } from './format';
+ 
+ const portraitCache = new WeakMap<object, Map<string, PublicMediaItem[]>>();
+@@ -7,7 +8,7 @@ const portraitCache = new WeakMap<object, Map<string, PublicMediaItem[]>>();
+ /** Sources that failed to decode: treated exactly as if no portrait existed. */
+ const broken = new SvelteSet<string>();
+ 
+-function portraitsByPerson(bundle: PublishedBundle): Map<string, PublicMediaItem[]> {
++function portraitsByPerson(bundle: ViewerBundle): Map<string, PublicMediaItem[]> {
+ 	let byPerson = portraitCache.get(bundle);
+ 	if (!byPerson) {
+ 		byPerson = new Map();
+@@ -31,7 +32,7 @@ function portraitsByPerson(bundle: PublishedBundle): Map<string, PublicMediaItem
+  */
+ export function getPrimaryPortrait(
+ 	personId: string,
+-	bundle: PublishedBundle | null | undefined
++	bundle: ViewerBundle | null | undefined
+ ): PublicMediaItem | undefined {
+ 	if (!bundle || bundle.media.length === 0) return undefined;
+ 	return portraitsByPerson(bundle)
+diff --git a/apps/web/src/lib/ui/ui.svelte.ts b/apps/web/src/lib/ui/ui.svelte.ts
+index bade71e..ef44e9b 100644
+--- a/apps/web/src/lib/ui/ui.svelte.ts
++++ b/apps/web/src/lib/ui/ui.svelte.ts
+@@ -81,10 +81,11 @@ class UiState {
+ 		modal: 'submit-document' | 'dispute' | 'suggest-node',
+ 		context: IntakeContext = {}
+ 	): void {
++		if (archiveStore.sourceKind === 'local-file') { this.toast('Private local archives have no submission service.'); return; }
+ 		this.intake = context;
+ 		const status = archiveStore.intakeStatus;
+ 		// A local file never reaches the hosted queue, so it needs no family passcode.
+-		const hosted = status.intakeEnabled && archiveStore.sourceKind !== 'local-file';
++		const hosted = status.intakeEnabled;
+ 		if (hosted && status.authRequired && !status.authenticated) {
+ 			this.pendingModal = modal;
+ 			archiveStore.openModal('passcode');
+diff --git a/apps/web/svelte.config.js b/apps/web/svelte.config.js
+index 2f98e6d..abcd2cf 100644
+--- a/apps/web/svelte.config.js
++++ b/apps/web/svelte.config.js
+@@ -5,6 +5,7 @@ import { vitePreprocess } from '@sveltejs/vite-plugin-svelte';
+ const config = {
+ 	preprocess: vitePreprocess(),
+ 	kit: {
++		paths: { base: process.env.FOUND_BASE_PATH || "" },
+ 		adapter: adapter({
+ 			pages: 'build',
+ 			assets: 'build',
+diff --git a/apps/web/src/lib/engine/local-view.ts b/apps/web/src/lib/engine/local-view.ts
+new file mode 100644
+index 0000000..743d532
+--- /dev/null
++++ b/apps/web/src/lib/engine/local-view.ts
+@@ -0,0 +1,115 @@
++import { computeMigrationCorridors, explainLivingStatuses } from '@found/core';
++import type { BundleStats, FuzzyDate, PrivateArchive, PublishedBundle, PublishedBundleData } from '@found/core/schema';
++
++/** Browser-only data. Deliberately not accepted by the published-bundle validator. */
++export type LocalViewerBundle = Omit<PublishedBundleData, 'kind' | 'projectionMode'> & {
++  kind: 'local-view';
++  projectionMode: 'local-private';
++  localRecordText: Record<string, string>;
++};
++export type ViewerBundle = PublishedBundle | LocalViewerBundle;
++
++/** Restrictions govern publication, not viewing the owner's original file locally.
++ * Keep the original intact for the raw record view; never write this copy to disk.
++ */
++export function unrestrictedLocalGedcom(text: string): string {
++  let skipLevel: number | undefined;
++  return text.split(/\r?\n/).filter((line) => {
++    const match = /^\s*(\d+)\s+(\S+)/.exec(line);
++    if (!match) return skipLevel === undefined;
++    const level = Number(match[1]);
++    if (skipLevel !== undefined && level > skipLevel) return false;
++    skipLevel = undefined;
++    if (match[2]!.toUpperCase() === 'RESN') { skipLevel = level; return false; }
++    return true;
++  }).join('\n');
++}
++
++/** Keep unsupported GEDCOM tags and linked source/family/note/media records readable. */
++export function originalGedcomRecords(text: string): Record<string, string> {
++  const records = new Map<string, { kind: string; chunks: string[] }>();
++  for (const chunk of text.split(/(?=^0\s)/m)) {
++    const head = /^0\s+(@[^@\s]+@)\s+(\w+)/.exec(chunk);
++    if (!head) continue;
++    const existing = records.get(head[1]!);
++    if (existing) existing.chunks.push(chunk);
++    else records.set(head[1]!, { kind: head[2]!, chunks: [chunk] });
++  }
++  const result: Record<string, string> = Object.create(null);
++  for (const [id, record] of records) {
++    if (record.kind !== 'INDI') continue;
++    const seen = new Set<string>([id]);
++    const chunks = [...record.chunks];
++    // Follow referenced non-person records; never recursively collect other people's records.
++    for (let i = 0; i < chunks.length; i++) {
++      for (const match of chunks[i]!.matchAll(/(@[^@\s]+@)/g)) {
++        const ref = match[1]!;
++        if (seen.has(ref)) continue;
++        seen.add(ref);
++        const linked = records.get(ref);
++        if (linked && linked.kind !== 'INDI') chunks.push(...linked.chunks);
++      }
++    }
++    result['p_' + id.slice(1, -1)] = chunks.join('\n').trim();
++  }
++  return result;
++}
++
++export function createLocalViewerBundle(
++  archive: PrivateArchive, referenceYear: number,
++  localRecordText = Object.fromEntries(archive.people.map((p) => [p.id, JSON.stringify(p, null, 2)]))
++): LocalViewerBundle {
++  const living = explainLivingStatuses(archive, referenceYear);
++  const people = archive.people.map(({ privateSummary, privateNotes, publicSummary, ...p }) => ({
++    ...p,
++    isLiving: p.livingStatus === 'living' || (!p.death && p.livingStatus !== 'deceased' && !!living.get(p.id)?.protected),
++    isRedactedPlaceholder: false,
++    summary: [...new Set([privateSummary, publicSummary?.text, ...(privateNotes ?? [])].filter(Boolean))].join('\n\n') || undefined
++  }));
++  const events = archive.events.map(({ privateDescription, reviewedDescription, ...e }) => ({
++    ...e, description: privateDescription ?? reviewedDescription?.text
++  }));
++  // External links are text, not network destinations, in a local archive.
++  const sources = archive.sources.map(({ url, ...s }) => ({
++    ...s, citation: [s.citation, url].filter(Boolean).join('\n')
++  }));
++  const media = archive.media.map(({ privateCaption, reviewedCaption, ...m }) => ({
++    ...m, caption: privateCaption || reviewedCaption?.text || m.src
++  }));
++  const { stories, places, relationships } = archive;
++  const mysteries = archive.mysteries ?? [];
++  const corridors = computeMigrationCorridors(people, events, places, relationships);
++  const stats: BundleStats = {
++    totalPeople: people.length, livingRedactedCount: 0, maxGeneration: 0,
++    byGeneration: {}, byStatus: {}, byEpistemic: {}, byCountry: {}, byCentury: {},
++    placeCount: places.length, eventCount: events.length, sourceCount: sources.length,
++    mediaCount: media.length, mysteryCount: mysteries.length, storyCount: stories.length
++  };
++  const count = (record: Record<string, number>, key?: string | number) => {
++    if (key != null) Object.defineProperty(record, String(key), {
++      value: Object.hasOwn(record, key) ? record[key]! + 1 : 1, enumerable: true, configurable: true
++    });
++  };
++  const include = (d?: FuzzyDate) => {
++    const lo = d?.earliestYear ?? d?.sortYear, hi = d?.latestYear ?? d?.sortYear;
++    if (lo != null) stats.earliestYear = Math.min(stats.earliestYear ?? lo, lo);
++    if (hi != null) stats.latestYear = Math.max(stats.latestYear ?? hi, hi);
++  };
++  const placeIndex = new Map(places.map((p) => [p.id, p]));
++  for (const p of people) {
++    count(stats.byGeneration, p.generation);
++    stats.maxGeneration = Math.max(stats.maxGeneration, p.generation ?? 0);
++    count(stats.byStatus, p.researchStatus);
++    count(stats.byEpistemic, p.epistemic);
++    count(stats.byCountry, placeIndex.get(p.birthPlaceId ?? '')?.country);
++    if (p.birth?.sortYear) count(stats.byCentury, Math.floor(p.birth.sortYear / 100) * 100 + 's');
++    include(p.birth); include(p.death);
++  }
++  for (const e of events) include(e.date);
++  return {
++    kind: 'local-view', projectionMode: 'local-private', schemaVersion: archive.schemaVersion,
++    archiveId: archive.archiveId, title: archive.title, subtitle: archive.subtitle,
++    probandId: archive.probandId, generatedAt: archive.generatedAt, people, events,
++    relationships, places, sources, media, stories, mysteries, corridors, stats, localRecordText
++  };
++}
+diff --git a/apps/web/test/local-view.test.ts b/apps/web/test/local-view.test.ts
+new file mode 100644
+index 0000000..07e1f1f
+--- /dev/null
++++ b/apps/web/test/local-view.test.ts
+@@ -0,0 +1,59 @@
++import { describe, expect, test } from 'bun:test';
++import { zipSync } from 'fflate';
++import { parseGedcomToArchive, projectToPublicBundle, validatePublishedBundle } from '@found/core';
++import { processBuffer } from '../src/lib/engine/parse.worker';
++import { getPersonProfile, searchArchive } from '../src/lib/engine/dataset-views';
++
++const fictional = [
++  '0 HEAD','1 GEDC','2 VERS 5.5.1','1 CHAR UTF-8',
++  '0 @I1@ INDI','1 NAME Imaginary /Cloudseed/','1 RESN privacy',
++  '1 BIRT','2 DATE 18 MAR 2001','2 PLAC Fictionville',
++  '1 NOTE Fictional private note','1 _UNSUPPORTED Fictional custom fact',
++  '1 OBJE @M1@','1 FAMC @F1@',
++  '0 @I2@ INDI','1 NAME Storybook /Cloudseed/','1 BIRT','2 DATE 2 JAN 1930',
++  '1 DEAT','2 DATE 3 MAY 1999','1 FAMS @F1@',
++  '0 @F1@ FAM','1 HUSB @I2@','1 CHIL @I1@',
++  '0 @M1@ OBJE','1 FILE photo.png','2 FORM png','1 TITL A fictional photo','0 TRLR'
++].join('\n');
++const bytes = new TextEncoder().encode(fictional);
++const importFile = (fileName: string, data: Uint8Array, publicPreview = false) => processBuffer({
++  id: 1, fileName, buffer: data.slice().buffer as ArrayBuffer, referenceYear: 2026, publicPreview
++});
++
++describe('private local file imports', () => {
++  test('shows living, restricted, deceased names and original facts without a publishable bundle', () => {
++    const {bundle} = importFile('fictional.ged', bytes);
++    expect(bundle.kind).toBe('local-view');
++    if (bundle.kind !== 'local-view') throw new Error('Expected local bundle');
++    expect(bundle.people.find(p => p.id === 'p_I1')?.displayName).toContain('Imaginary');
++    expect(bundle.people.find(p => p.id === 'p_I1')?.birth?.sortYear).toBe(2001);
++    expect(bundle.people.find(p => p.id === 'p_I1')?.isRedactedPlaceholder).toBe(false);
++    expect(bundle.people.find(p => p.id === 'p_I2')?.death?.sortYear).toBe(1999);
++    expect(bundle.localRecordText.p_I1).toContain('Fictional private note');
++    expect(bundle.localRecordText.p_I1).toContain('Fictional custom fact');
++    expect(bundle.localRecordText.p_I1).toContain('0 @F1@ FAM');
++    expect(bundle.relationships.some(r => r.fromId === 'p_I2' && r.toId === 'p_I1')).toBe(true);
++    expect(JSON.stringify(searchArchive(bundle, 'Imaginary'))).toContain('Imaginary');
++    expect(getPersonProfile(bundle, 'p_I1')?.person.displayName).toContain('Imaginary');
++    expect(() => validatePublishedBundle(bundle)).toThrow();
++    const publicBundle = projectToPublicBundle(parseGedcomToArchive(fictional).archive, {
++      mode: 'public-strict', referenceYear: 2026
++    });
++    expect(JSON.stringify(publicBundle)).not.toContain('Imaginary');
++    expect(JSON.stringify(publicBundle)).not.toContain('Fictional private note');
++  });
++  test('public-safe preview hides private fields, and leaves the original unchanged', () => {
++    const preview = importFile('fictional.ged', bytes, true).bundle;
++    expect(preview.kind).toBe('published-bundle');
++    expect(JSON.stringify(preview)).not.toContain('Imaginary');
++    expect(JSON.stringify(preview)).not.toContain('Fictional private note');
++    expect(JSON.stringify(importFile('fictional.ged', bytes).bundle)).toContain('Imaginary');
++    expect(() => validatePublishedBundle(preview)).not.toThrow();
++  });
++  test('extracts local media referenced by a protected person from a ZIP', () => {
++    const zip = zipSync({'fictional.ged': bytes, 'photo.png': new Uint8Array([137, 80, 78, 71])});
++    const result = importFile('fictional.gdz', zip);
++    expect(result.extractedMedia.length).toBe(1);
++    expect(result.bundle.media.some(m => m.mentions.includes('p_I1'))).toBe(true);
++  });
++});
