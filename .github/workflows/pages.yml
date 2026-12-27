@@ -1,0 +1,76 @@
+name: Publish fictional Found demo
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: found-demo-pages
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - name: Fetch pinned MIT-licensed upstream
+        run: |
+          git init upstream
+          git -C upstream fetch --depth=1 https://github.com/0xBreadguy/found.git 4c40606fce8237fc8cc8b4e854fb387a65ef9b33
+          git -C upstream checkout --detach FETCH_HEAD
+      - name: Adapt asset paths for project Pages
+        working-directory: upstream
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('apps/web/svelte.config.js')
+          p.write_text(p.read_text().replace('kit: {', 'kit: {\n\t\tpaths: { base: process.env.FOUND_BASE_PATH || "" },', 1))
+          p = Path('apps/web/src/lib/stores/archive.svelte.ts')
+          s = 'import { base as siteBase } from "$app/paths";\n' + p.read_text()
+          for name in ('local-preview', 'family', 'demo'):
+              s = s.replace("'/" + name + "/published-bundle.json'", "siteBase + '/" + name + "/published-bundle.json'")
+          p.write_text(s)
+          p = Path('apps/web/src/lib/engine/map-engine.ts')
+          s = 'import { base as siteBase } from "$app/paths";\n' + p.read_text()
+          p.write_text(s.replace("'/maps/world-land.geojson'", "siteBase + '/maps/world-land.geojson'"))
+          PY
+          test ! -d apps/web/static/family
+          test ! -d .local-data
+      - name: Build and check fictional demo
+        working-directory: upstream
+        env:
+          FOUND_BASE_PATH: /found-demo
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          bun run packages/verify/src/canary-scan.ts --dist=apps/web/build
+          test ! -d apps/web/build/family
+          python3 - <<'PY'
+          from pathlib import Path
+          from html import escape
+          d = Path('apps/web/build')
+          policy = next(line.split(':', 1)[1].strip() for line in (d/'_headers').read_text().splitlines() if line.strip().startswith('Content-Security-Policy:'))
+          policy = policy.replace("frame-ancestors 'none'; ", '')
+          p = d/'index.html'
+          p.write_text(p.read_text().replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="' + escape(policy, quote=True) + '">', 1))
+          (d/'404.html').write_text(p.read_text())
+          PY
+          rm -f apps/web/build/_worker.js apps/web/build/_headers
+          cp LICENSE apps/web/build/LICENSE.txt
+          cp apps/web/src/lib/assets/fonts/OFL.txt apps/web/build/FONT-LICENSE.txt
+          touch apps/web/build/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: upstream/apps/web/build
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+    steps:
+      - uses: actions/deploy-pages@v4
