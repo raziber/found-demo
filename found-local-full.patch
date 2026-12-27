@@ -58,10 +58,10 @@ index 7ec0afe..bb676a4 100644
  		theme?: AtlasMapTheme;
  		projection?: AtlasMapProjection;
 diff --git a/apps/web/src/lib/components/PersonDossier.svelte b/apps/web/src/lib/components/PersonDossier.svelte
-index 8268a23..2f3af5b 100644
+index 8268a23..3026fcd 100644
 --- a/apps/web/src/lib/components/PersonDossier.svelte
 +++ b/apps/web/src/lib/components/PersonDossier.svelte
-@@ -306,7 +306,16 @@
+@@ -306,13 +306,31 @@
  			</section>
  		{/if}
  
@@ -79,15 +79,38 @@ index 8268a23..2f3af5b 100644
  			<section class="sec">
  				<h3 class="kicker sec-title">Biography</h3>
  				<p class="prose bio">{person.summary}</p>
-@@ -331,7 +340,7 @@
+ 			</section>
+ 		{/if}
+ 
++        {#if archiveStore.bundle?.kind==='local-view' && (archiveStore.bundle.localNotes[person.id]?.length??0)>0}
++            <section class="sec">
++                <h3 class="kicker sec-title">Personal notes · local only</h3>
++                {#each archiveStore.bundle.localNotes[person.id]??[] as note}
++                    <p class="prose bio private-note">{note}</p>
++                {/each}
++            </section>
++        {/if}
++
+ 		{#if !person.isRedactedPlaceholder}
+ 			<section class="sec">
+ 				<h3 class="kicker sec-title">Vital record</h3>
+@@ -331,7 +349,7 @@
  					<div>
  						<dt>Died</dt>
  						<dd>
 -							<span class="num">{person.isLiving ? 'Living' : (person.death?.raw ?? '—')}</span>
-+							<span class="num">{person.death?.raw ?? (person.isLiving ? (archiveStore.bundle?.kind === 'local-view' ? 'Not recorded' : 'Living') : '—')}</span>
++							<span class="num">{person.death?.raw ?? (archiveStore.bundle?.kind === 'local-view' && archiveStore.bundle.localLivingStatus[person.id] === 'deceased' ? 'Deceased · date unknown' : person.isLiving ? (archiveStore.bundle?.kind === 'local-view' ? 'Not recorded' : 'Living') : '—')}</span>
  							{#if profile.deathPlace}
  								<button type="button" class="place-link" onclick={() => showPlace(profile.deathPlace)}>
  									{shortPlace(profile.deathPlace.canonicalName, 3)}
+@@ -817,6 +835,7 @@
+ 		margin-top: 2px;
+ 	}
+ 
++	.private-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+ 	.bio {
+ 		font-size: 16.5px;
+ 	}
 diff --git a/apps/web/src/lib/components/modals/LocalFileSheet.svelte b/apps/web/src/lib/components/modals/LocalFileSheet.svelte
 index bcf37f7..dbb4b65 100644
 --- a/apps/web/src/lib/components/modals/LocalFileSheet.svelte
@@ -171,7 +194,7 @@ index bcf37f7..dbb4b65 100644
  			</ul>
  		</section>
 diff --git a/apps/web/src/lib/components/views/TreeView.svelte b/apps/web/src/lib/components/views/TreeView.svelte
-index 5eb9db6..ee2b5e9 100644
+index 5eb9db6..65f4747 100644
 --- a/apps/web/src/lib/components/views/TreeView.svelte
 +++ b/apps/web/src/lib/components/views/TreeView.svelte
 @@ -36,6 +36,7 @@
@@ -217,7 +240,27 @@ index 5eb9db6..ee2b5e9 100644
  		if (alongX) {
  			const [l, r] = a.x <= b.x ? [a, b] : [b, a];
  			const sx = l.x + l.width;
-@@ -254,7 +256,7 @@
+@@ -225,13 +227,18 @@
+ 
+ 	const edges = $derived.by(() => {
+ 		if (isFan) return [];
+-		const out: Array<{ id: string; d: string; epistemic: string; spouse: boolean }> = [];
++		if (isWhole && layout.wholeRoutes) return layout.wholeRoutes.map(r=>({
++            id:r.id, d:r.points.map(([x,y],i)=>`${i?'L':'M'}${x} ${y}`).join(''),
++            epistemic:r.epistemic, spouse:r.spouse, edgeIds:r.edgeIds
++        }));
++        const out: Array<{ id: string; d: string; epistemic: string; spouse: boolean; edgeIds: string[] }> = [];
+ 		for (const edge of layout.edges) {
+ 			const a = nodeByOcc.get(edge.fromOccurrenceId);
+ 			const b = nodeByOcc.get(edge.toOccurrenceId);
+ 			if (!a || !b) continue;
+ 			out.push({
+ 				id: edge.id,
++				edgeIds:[edge.id],
+ 				d: elbow(a, b, edge),
+ 				epistemic: edge.epistemic,
+ 				spouse: edge.kind === 'spouse' || edge.kind === 'partner'
+@@ -254,7 +261,7 @@
  			else adjacency.set(from, [{ to, edgeId }]);
  		};
  		for (const edge of layout.edges) {
@@ -226,7 +269,7 @@ index 5eb9db6..ee2b5e9 100644
  			link(edge.fromOccurrenceId, edge.toOccurrenceId, edge.id);
  			link(edge.toOccurrenceId, edge.fromOccurrenceId, edge.id);
  		}
-@@ -448,7 +450,7 @@
+@@ -448,7 +455,7 @@
  	});
  
  	const axis = $derived.by(() => {
@@ -235,7 +278,7 @@ index 5eb9db6..ee2b5e9 100644
  		const levels = new Map<number, { pos: number; gens: Map<number, number>; years: number[] }>();
  		for (const n of layout.nodes) {
  			if (n.side === 'spouse') continue;
-@@ -547,8 +549,8 @@
+@@ -547,8 +554,8 @@
  	// --- Camera ---
  
  	const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -246,7 +289,7 @@ index 5eb9db6..ee2b5e9 100644
  	let animFrame = 0;
  	/** False until the reader pans or zooms; then the camera is theirs. */
  	let userMoved = false;
-@@ -617,6 +619,7 @@
+@@ -617,6 +624,7 @@
  	function homeCamera(): Cam {
  		const fit = fitCamera();
  		const root = rootNode;
@@ -254,7 +297,7 @@ index 5eb9db6..ee2b5e9 100644
  		if (!root || isFan || isPath || layout.nodes.length <= 3 || fit.k >= 0.45) {
  			return isFan ? fit : { ...fit, k: Math.min(fit.k, 1), ...recentre(fit, Math.min(fit.k, 1)) };
  		}
-@@ -706,7 +709,8 @@
+@@ -706,7 +714,8 @@
  
  	function centreOn(node: TreeDisplayNode, minK: number) {
  		userMoved = true;
@@ -264,7 +307,7 @@ index 5eb9db6..ee2b5e9 100644
  		const cx = isFan ? node.x : node.x + node.width / 2;
  		const cy = isFan ? node.y : node.y + node.height / 2;
  		const availW = stageW - leftInset;
-@@ -833,6 +837,7 @@
+@@ -833,6 +842,7 @@
  
  	function viewAs(personId: string) {
  		picker = null;
@@ -272,7 +315,7 @@ index 5eb9db6..ee2b5e9 100644
  		archiveStore.setPerspectiveRoot(personId);
  	}
  
-@@ -1052,7 +1057,7 @@
+@@ -1052,7 +1062,7 @@
  		</div>
  
  		<div class="perspective">
@@ -281,7 +324,7 @@ index 5eb9db6..ee2b5e9 100644
  			<div class="pop-anchor">
  				<button
  					type="button"
-@@ -1062,23 +1067,23 @@
+@@ -1062,23 +1072,23 @@
  					onclick={() => (picker = picker === 'root' ? null : 'root')}
  				>
  					<Icon name="target" size={14} />
@@ -309,7 +352,7 @@ index 5eb9db6..ee2b5e9 100644
  				<button type="button" class="icon-btn icon-btn--line" title="Back to the home person" aria-label="Back to the home person" onclick={() => viewAs(bundle.probandId)}>
  					<Icon name="home" size={15} />
  				</button>
-@@ -1100,11 +1105,11 @@
+@@ -1100,11 +1110,11 @@
  				<span class="sr-only">Generations shown</span>
  				<select
  					class="select depth-select"
@@ -324,7 +367,7 @@ index 5eb9db6..ee2b5e9 100644
  					{#each depthOptions as option (option)}
  						<option value={String(option)}>
  							{option === deepest ? `All ${option} generations` : `${option} generations back`}
-@@ -1124,8 +1129,11 @@
+@@ -1124,8 +1134,11 @@
  		</div>
  
  		<div class="stats num" aria-live="polite">
@@ -338,7 +381,7 @@ index 5eb9db6..ee2b5e9 100644
  				<span>+{layout.maxGenerationUp}{#if layout.maxGenerationDown > 0}/−{layout.maxGenerationDown}{/if} gen</span>
  			{/if}
  			{#if axisHasSlots && completeTo.full > 0}
-@@ -1140,6 +1148,12 @@
+@@ -1140,6 +1153,12 @@
  		</div>
  	</div>
  
@@ -351,7 +394,16 @@ index 5eb9db6..ee2b5e9 100644
  	<!-- Stage -->
  	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
  	<div
-@@ -1537,7 +1551,7 @@
+@@ -1323,7 +1342,7 @@
+ 				{:else}
+ 					{#each edges as edge (edge.id)}
+ 						<path
+-							class={['edge', edge.spouse && 'spouse', (isPath || lineage.edgeIds.has(edge.id)) && 'lineage']}
++							class={['edge', edge.spouse && 'spouse', (isPath || edge.edgeIds.some(id=>lineage.edgeIds.has(id))) && 'lineage']}
+ 							data-e={edge.epistemic}
+ 							d={edge.d}
+ 						/>
+@@ -1537,7 +1556,7 @@
  				<button type="button" class="icon-btn" aria-label="Zoom out" onclick={() => zoomStep(1 / 1.4)}><Icon name="minus" size={15} /></button>
  				<span class="zoom-sep"></span>
  				<button type="button" class="icon-btn" title="Fit everything" aria-label="Fit the whole tree" onclick={() => { userMoved = true; moveTo(fitCamera()); }}><Icon name="fit" size={15} /></button>
@@ -360,7 +412,7 @@ index 5eb9db6..ee2b5e9 100644
  			</div>
  			{#if layout.nodes.length > 3 && clipped}
  				<!-- svelte-ignore a11y_no_static_element_interactions -->
-@@ -1776,7 +1790,15 @@
+@@ -1776,7 +1795,15 @@
  		white-space: nowrap;
  	}
  
@@ -378,7 +430,7 @@ index 5eb9db6..ee2b5e9 100644
  		position: relative;
  		flex: 1;
 diff --git a/apps/web/src/lib/engine/dataset-views.ts b/apps/web/src/lib/engine/dataset-views.ts
-index cd1f96e..cf1f377 100644
+index cd1f96e..5422afd 100644
 --- a/apps/web/src/lib/engine/dataset-views.ts
 +++ b/apps/web/src/lib/engine/dataset-views.ts
 @@ -1,3 +1,4 @@
@@ -484,7 +536,15 @@ index cd1f96e..cf1f377 100644
  	const q = query.trim().toLowerCase();
  	if (!q) {
  		return { people: [], places: [], stories: [], mysteries: [], sources: [] };
-@@ -1089,7 +1089,7 @@ const EPISTEMIC_LABEL: Record<EpistemicGrade, string> = {
+@@ -993,6 +993,7 @@ export function searchArchive(bundle: PublishedBundle, query: string): ArchiveSe
+ 				p.occupation ?? '',
+ 				p.branch ?? '',
+ 				p.summary ?? '',
++                ...(bundle.kind==='local-view' ? bundle.localNotes[p.id]??[] : []),
+ 				p.notableHighlight ?? ''
+ 			]
+ 				.join(' ')
+@@ -1089,7 +1090,7 @@ const EPISTEMIC_LABEL: Record<EpistemicGrade, string> = {
  
  export function computeNodeConfidence(
  	person: PublicPerson,
@@ -493,7 +553,7 @@ index cd1f96e..cf1f377 100644
  ): NodeConfidenceStrength {
  	const sourceCount =
  		(person.sourceIds?.length ?? 0) +
-@@ -1133,7 +1133,7 @@ const SIGNIFICANCE_TIER_LABELS: Record<1 | 2 | 3 | 4, string> = {
+@@ -1133,7 +1134,7 @@ const SIGNIFICANCE_TIER_LABELS: Record<1 | 2 | 3 | 4, string> = {
  	4: 'Open Frontier'
  };
  
@@ -502,6 +562,50 @@ index cd1f96e..cf1f377 100644
  	const placesById = new Map(bundle.places.map((p) => [p.id, p]));
  	const storiesByPerson = new Map<string, FamilyStory[]>();
  	for (const story of bundle.stories) {
+@@ -1157,7 +1158,6 @@ export function computeSignificanceHierarchy(bundle: PublishedBundle): Significa
+ 		const conf = computeNodeConfidence(person, bundle);
+ 		const personStories = storiesByPerson.get(person.id) ?? [];
+ 		const tags = new Set((person.tags ?? []).map((t) => t.toLowerCase()));
+-		const textBlob = `${person.displayName} ${person.occupation ?? ''} ${person.notableHighlight ?? ''} ${person.summary ?? ''}`.toLowerCase();
+ 
+ 		let tier: 1 | 2 | 3 | 4;
+ 		let label: string;
+@@ -1170,23 +1170,18 @@ export function computeSignificanceHierarchy(bundle: PublishedBundle): Significa
+ 			reason = person.significance.reason;
+ 			score = person.significance.score;
+ 		} else {
+-			const isHistoricalFigure =
+-				tags.has('historical-figure') ||
+-				personStories.some((s) => s.tag === 'historical-figure') ||
+-				/\b(member of parliament|mp for|lieutenant governor|lt\.?\s*gov|senator|rembrandt|uylenburgh|parliament|cambridge|westminster school|dorchester company|massachusetts bay|mayor of)\b/.test(
+-					textBlob
+-				);
+-			const isPivotal =
+-				tags.has('migration-pioneer') ||
+-				tags.has('namesake') ||
+-				tags.has('disputed-paternity') ||
+-				tags.has('myth-busted') ||
+-				personStories.length > 0 ||
+-				Boolean(person.notableHighlight) ||
+-				(person.contradictions?.length ?? 0) > 0 ||
+-				/\b(walloon|schönau|schonau|beulake|pinkerton|namesake|refugee|nun|glass painter|emigrat|pioneer)\b/.test(
+-					textBlob
+-				);
++            // Significance is an explicit editorial claim, not a name/address/notes
++            // keyword heuristic. A street or institution named for a famous person
++            // is not evidence that the resident is that person.
++            const isHistoricalFigure =
++                tags.has('historical-figure') ||
++                personStories.some(s=>s.tag==='historical-figure' && (s.citations?.length??0)>0);
++            const isPivotal =
++                tags.has('migration-pioneer') || tags.has('namesake') ||
++                tags.has('disputed-paternity') || tags.has('myth-busted') ||
++                personStories.some(s=>['migration','namesake','myth-busted'].includes(s.tag) && (s.citations?.length??0)>0) ||
++                Boolean(person.notableHighlight && conf.sourceCount>0) ||
++                (person.contradictions?.length??0)>0;
+ 			const isFrontier =
+ 				person.researchStatus === 'cold' ||
+ 				person.researchStatus === 'low_confidence' ||
 diff --git a/apps/web/src/lib/engine/debug-hook.ts b/apps/web/src/lib/engine/debug-hook.ts
 index 76e2137..f614a18 100644
 --- a/apps/web/src/lib/engine/debug-hook.ts
@@ -1009,7 +1113,7 @@ index dace054..af6b888 100644
  	try {
  		const result = processBuffer(req);
 diff --git a/apps/web/src/lib/engine/tree-layout.ts b/apps/web/src/lib/engine/tree-layout.ts
-index c21407d..00a1b06 100644
+index c21407d..fed7a81 100644
 --- a/apps/web/src/lib/engine/tree-layout.ts
 +++ b/apps/web/src/lib/engine/tree-layout.ts
 @@ -1,12 +1,12 @@
@@ -1036,17 +1140,18 @@ index c21407d..00a1b06 100644
  	personId: string;
  	person: PublicPerson;
  	/** Signed generation relative to focal root: +1 parents, +2 grandparents, 0 root, -1 children */
-@@ -130,6 +130,9 @@ export interface TreeLayoutResult {
+@@ -130,6 +130,10 @@ export interface TreeLayoutResult {
  	repeatOccurrenceCount: number;
  	occurrenceByPersonId: Record<string, string[]>;
  	relationshipPath: RelationshipPathResult | null;
 +	/** Optional explicit limitation for very deep radial charts. */
 +	layoutWarning?: string;
 +	componentCount?: number;
++    wholeRoutes?: Array<{ id: string; points: Array<[number,number]>; edgeIds: string[]; spouse: boolean; epistemic: EpistemicGrade }>;
  }
  
  export interface CanvasTile {
-@@ -201,7 +204,7 @@ function sexRank(sex?: 'M' | 'F' | 'U'): number {
+@@ -201,7 +205,7 @@ function sexRank(sex?: 'M' | 'F' | 'U'): number {
  	return 2;
  }
  
@@ -1055,7 +1160,7 @@ index c21407d..00a1b06 100644
  	const personMap = new Map<string, PublicPerson>();
  	for (const p of bundle.people) {
  		personMap.set(p.id, p);
-@@ -442,7 +445,7 @@ function inferLineageSide(
+@@ -442,7 +446,7 @@ function inferLineageSide(
  }
  
  export function findRelationshipPath(
@@ -1064,7 +1169,7 @@ index c21407d..00a1b06 100644
  	fromId: string,
  	toId: string
  ): RelationshipPathResult {
-@@ -790,8 +793,123 @@ function buildOccurrenceIndex(nodes: TreeDisplayNode[]): Record<string, string[]
+@@ -790,12 +794,285 @@ function buildOccurrenceIndex(nodes: TreeDisplayNode[]): Record<string, string[]
  	return map;
  }
  
@@ -1076,6 +1181,7 @@ index c21407d..00a1b06 100644
 +    bundle: ViewerBundle, index: GraphIndex, root: string, orientation: TreeOrientation,
 +    nodeWidth: number, nodeHeight: number, levelGap: number, siblingGap: number
 +): TreeLayoutResult {
++    if (orientation==='horizontal') [nodeWidth,nodeHeight]=[nodeHeight,nodeWidth];
 +    type Neighbor = { id: string; delta: number };
 +    const all = [...index.personMap.keys()].sort();
 +    const adj = new Map<string, Neighbor[]>(all.map(id => [id, []]));
@@ -1103,58 +1209,133 @@ index c21407d..00a1b06 100644
 +        }
 +        components.push(queue);
 +    }
-+    // A person may have inconsistent genealogical links; never duplicate or drop a card.
-+    // Ranks are relative to the shortest recorded route to this component's starting person.
-+    const generationPitch = orientation === 'horizontal' ? nodeWidth + levelGap : nodeHeight + levelGap;
-+    const crossPitch = orientation === 'horizontal' ? nodeHeight + siblingGap : nodeWidth + siblingGap;
++    // Collapse spouses into a generation block, then rank parent->child blocks
++    // topologically. This avoids the shortest-path generation jumps of the old layout.
++    const blockOf = new Map<string,string>();
++    const blockMembers = new Map<string,string[]>();
++    for (const id of all) {
++        if (blockOf.has(id)) continue;
++        const members=[id]; blockOf.set(id,id);
++        for(let i=0;i<members.length;i++) for(const n of adj.get(members[i]!)!) {
++            if(n.delta!==0 || blockOf.has(n.id)) continue;
++            blockOf.set(n.id,id); members.push(n.id);
++        }
++        // Place people with multiple spouses centrally when possible.
++        members.sort((a,b)=>adj.get(a)!.filter(n=>n.delta===0).length-adj.get(b)!.filter(n=>n.delta===0).length || a.localeCompare(b));
++        const pivot=members.pop(); if(pivot) members.splice(Math.floor(members.length/2),0,pivot);
++        blockMembers.set(id,members);
++    }
++    const incoming=new Map<string,Set<string>>(), outgoing=new Map<string,Set<string>>();
++    for(const id of blockMembers.keys()){incoming.set(id,new Set());outgoing.set(id,new Set());}
++    for(const r of relations) if(PARENT_KINDS.has(r.kind)){
++        const a=blockOf.get(r.fromId)!, b=blockOf.get(r.toId)!;
++        if(a!==b){incoming.get(b)!.add(a);outgoing.get(a)!.add(b);}
++    }
++    const remaining=new Set(blockMembers.keys()), blockRank=new Map<string,number>();
++    const ready=[...remaining].filter(id=>incoming.get(id)!.size===0);
++    // Bad records can create a cycle. Break it deterministically rather than looping or
++    // dropping records; the exceptional link will use the outside routing channel.
++    while(remaining.size){
++        if(!ready.length) ready.push([...remaining].sort()[0]!);
++        const id=ready.shift()!; if(!remaining.delete(id))continue;
++        const parents=[...incoming.get(id)!].filter(p=>blockRank.has(p));
++        blockRank.set(id,parents.length?Math.max(...parents.map(p=>blockRank.get(p)!))+1:0);
++        for(const child of outgoing.get(id)!) if(remaining.has(child)&&[...incoming.get(child)!].every(p=>!remaining.has(p)))ready.push(child);
++    }
++    for(const ids of components){
++        const offset=blockRank.get(blockOf.get(ids[0]!)!)!;
++        for(const id of ids)rank.set(id,offset-blockRank.get(blockOf.get(id)!)!);
++    }
++    // A generous inter-generation band is reserved for marriage and sibling junctions.
++    const generationPitch = nodeHeight + Math.max(levelGap, 150);
++    const crossPitch = nodeWidth + Math.max(siblingGap, 42);
 +    const cards: TreeDisplayNode[] = [];
 +    const sections = components.map(ids => {
 +        const layers = new Map<number, string[]>();
-+        for (const id of ids) {
-+            const g = rank.get(id)!;
-+            const row = layers.get(g) ?? [];
-+            row.push(id);
-+            layers.set(g,row);
++        const blocks=[...new Set(ids.map(id=>blockOf.get(id)!))];
++        for(const block of blocks){
++            const g=rank.get(blockMembers.get(block)![0]!)!;
++            const row=layers.get(g)??[];row.push(block);layers.set(g,row);
 +        }
-+        const keys = [...layers.keys()].sort((a,b) => a-b);
-+        const positions = new Map<string, number>();
-+        const register = (row: string[]) => row.forEach((id,i) => positions.set(id, i-(row.length-1)/2));
-+        for (const row of layers.values()) register(row);
-+        // Four alternating sweeps reduce crossings and keep spouses/siblings near one another.
-+        for (let pass=0; pass<4; pass++) {
-+            for (const g of pass%2 ? [...keys].reverse() : keys) {
-+                const row = layers.get(g)!;
-+                const bary = new Map<string,number>();
-+                for (const id of row) {
-+                    const neighbors = adj.get(id)!.map(n=>positions.get(n.id)).filter((v):v is number => v !== undefined);
-+                    bary.set(id, neighbors.length ? neighbors.reduce((a,b)=>a+b,0)/neighbors.length : positions.get(id)!);
-+                }
-+                row.sort((a,b)=>bary.get(a)!-bary.get(b)! || positions.get(a)!-positions.get(b)! || a.localeCompare(b));
-+                register(row);
++        const keys=[...layers.keys()].sort((a,b)=>b-a);
++        const positions=new Map<string,number>();
++        const register=(row:string[])=>{
++            const breadth=row.reduce((n,b)=>n+blockMembers.get(b)!.length+.35,0);
++            let at=-breadth/2;
++            for(const b of row){
++                const members=blockMembers.get(b)!;
++                members.forEach(id=>{positions.set(id,at);at++;});
++                at+=.35;
++            }
++        };
++        for(const row of layers.values())register(row);
++        const familyKey=(b:string)=>{
++            const parents=new Set<string>();
++            for(const id of blockMembers.get(b)!)for(const n of adj.get(id)!)if(n.delta===1)parents.add(n.id);
++            return [...parents].sort().join('|');
++        };
++        // Keep sibling groups together and order spouse blocks by the average position of
++        // their parents/children; directional sweeps avoid rail-like crossing clusters.
++        for(let pass=0;pass<8;pass++)for(const g of pass%2?[...keys].reverse():keys){
++            const row=layers.get(g)!;
++            const groups=new Map<string,string[]>();
++            for(const b of row){const key=familyKey(b)||'single:'+b;const list=groups.get(key)??[];list.push(b);groups.set(key,list);}
++            const score=(bs:string[])=>{
++                const ns=bs.flatMap(b=>blockMembers.get(b)!).flatMap(id=>adj.get(id)!.filter(n=>pass%2?n.delta===-1:n.delta===1).map(n=>positions.get(n.id)!));
++                const fallback=bs.flatMap(b=>blockMembers.get(b)!).map(id=>positions.get(id)!);
++                const vals=ns.length?ns:fallback;
++                return vals.reduce((a,b)=>a+b,0)/vals.length;
++            };
++            const sorted=[...groups.values()].sort((a,b)=>score(a)-score(b));
++            const next=sorted.flatMap(bs=>bs.sort((a,b)=>score([a])-score([b])));
++            layers.set(g,next);register(next);
++        }
++        // Descendant subtrees become progressively wider. Space each upper-level
++        // couple above the middle of its children, rather than compressing the
++        // upper row into the middle and routing long rails across every branch.
++        for(const g of [...keys].reverse()){
++            const row=layers.get(g)!;
++            const desired=row.map(b=>{
++                const members=blockMembers.get(b)!;
++                const childPositions=members.flatMap(id=>adj.get(id)!.filter(n=>n.delta===-1).map(n=>positions.get(n.id)!));
++                const vals=childPositions.length?childPositions:members.map(id=>positions.get(id)!);
++                return {b,members,center:vals.reduce((a,b)=>a+b,0)/vals.length};
++            });
++            let right=-Infinity;
++            for(const f of desired){
++                const first=Math.max(f.center-(f.members.length-1)/2,right+.35);
++                f.members.forEach((id,i)=>positions.set(id,first+i));
++                right=first+f.members.length;
 +            }
 +        }
-+        const maxBreadth = Math.max(...[...layers.values()].map(row=>row.length));
-+        const min = keys[0]!, max = keys[keys.length-1]!;
-+        const width = orientation === 'horizontal' ? (max-min)*generationPitch+nodeWidth : (maxBreadth-1)*crossPitch+nodeWidth;
-+        const height = orientation === 'horizontal' ? (maxBreadth-1)*crossPitch+nodeHeight : (max-min)*generationPitch+nodeHeight;
-+        return {ids, min, max, maxBreadth, width, height, positions};
++        const min=keys[keys.length-1]!, max=keys[0]!;
++        const xs=[...positions.values()];
++        const left=Math.min(...xs), right=Math.max(...xs);
++        const width=(right-left)*crossPitch+nodeWidth;
++        const height=(max-min)*generationPitch+nodeHeight;
++        const idSet=new Set(ids);
++        const long=relations.filter(r=>idSet.has(r.fromId)&&PARENT_KINDS.has(r.kind)&&rank.get(r.fromId)!-rank.get(r.toId)! !== 1).length;
++        return {ids,min,max,left,width:width+30+12*long,cardWidth:width,height,positions};
 +    });
 +    // Compact shelf packing: the main connected family remains first, with other components
 +    // placed in their own non-overlapping rectangles instead of one very long strip.
-+    const padding = Math.max(nodeWidth, nodeHeight) * .8;
++    const padding = Math.max(nodeWidth, nodeHeight) * 2;
 +    const totalArea = sections.reduce((a,s)=>a+(s.width+padding)*(s.height+padding),0);
 +    const shelfWidth = Math.max(Math.sqrt(totalArea)*1.5, ...sections.map(s=>s.width));
 +    let x=0, y=0, shelfHeight=0;
++    const outerLane=new Map<string,{right:number;used:number}>();
 +    for (const section of sections) {
 +        if (x>0 && x+section.width>shelfWidth) {x=0; y+=shelfHeight+padding; shelfHeight=0;}
++        const lane={right:x+section.cardWidth,used:0};
 +        for (const id of section.ids) {
++            outerLane.set(id,lane);
 +            const person = index.personMap.get(id)!;
 +            const g = rank.get(id)!;
-+            const cross = (section.positions.get(id)!+(section.maxBreadth-1)/2)*crossPitch;
++            const cross = (section.positions.get(id)!-section.left)*crossPitch;
 +            const along = (section.max-g)*generationPitch;
 +            cards.push({
 +                occurrenceId: 'whole:'+id, personId:id, person, generation:g, depth:Math.abs(g),
-+                x:x+(orientation==='horizontal'?along:cross), y:y+(orientation==='horizontal'?cross:along),
++                x:x+cross, y:y+along,
 +                width:nodeWidth, height:nodeHeight, isRepeatOccurrence:false,
 +                parentOccurrenceIds:[], childOccurrenceIds:[], spouseOccurrenceIds:[],
 +                side:id===root?'root':g>0?'ancestor':g<0?'descendant':'spouse'
@@ -1177,10 +1358,92 @@ index c21407d..00a1b06 100644
 +        edges.push({id:'whole-edge:'+i,fromOccurrenceId:a.occurrenceId,toOccurrenceId:b.occurrenceId,
 +            fromPersonId:a.personId,toPersonId:b.personId,kind:r.kind,epistemic:r.epistemic});
 +    }
-+    return {perspective:'whole',orientation,rootPersonId:root,nodes:cards,edges,
-+        bounds:computeBounds(cards),maxGenerationUp:cards.reduce((m,n)=>Math.max(m,n.generation),0),
++    // Route family unions once: parents converge on one sibling rail, each child gets
++    // its own stem. Interval partitioning gives overlapping families different channels.
++    type Route = NonNullable<TreeLayoutResult['wholeRoutes']>[number];
++    const routes:Route[]=[];
++    const add=(points:Array<[number,number]>, es:TreeDisplayEdge[], spouse=false)=>{
++        if(points.length<2)return;
++        routes.push({id:'route:'+routes.length,points,edgeIds:es.map(e=>e.id),spouse,epistemic:es[0]!.epistemic});
++    };
++    const center=(n:TreeDisplayNode)=>n.x+n.width/2;
++    const grouped=new Map<string,TreeDisplayEdge[]>();
++    const byChild=new Map<string,TreeDisplayEdge[]>();
++    for(const e of edges)if(PARENT_KINDS.has(e.kind)){
++        const es=byChild.get(e.toPersonId)??[];es.push(e);byChild.set(e.toPersonId,es);
++    }
++    const exceptional:TreeDisplayEdge[]=[];
++    for(const [child,es] of byChild){
++        const c=nodeIndex.get(child)!;
++        const normal=es.filter(e=>Math.abs(nodeIndex.get(e.fromPersonId)!.y+generationPitch-c.y)<.01);
++        exceptional.push(...es.filter(e=>!normal.includes(e)));
++        if(!normal.length)continue;
++        const key=normal.map(e=>e.fromPersonId).sort().join('|')+'@'+c.y;
++        const list=grouped.get(key)??[];list.push(...normal);grouped.set(key,list);
++    }
++    const bands=new Map<number,Array<{es:TreeDisplayEdge[];lo:number;hi:number}>>();
++    for(const es of grouped.values()){
++        const ns=es.flatMap(e=>[nodeIndex.get(e.fromPersonId)!,nodeIndex.get(e.toPersonId)!]);
++        const xs=ns.map(center), y=nodeIndex.get(es[0]!.toPersonId)!.y;
++        const band=bands.get(y)??[];band.push({es,lo:Math.min(...xs),hi:Math.max(...xs)});bands.set(y,band);
++    }
++    for(const [y,band] of bands){
++        const ends:number[]=[];
++        const placed=band.sort((a,b)=>a.lo-b.lo||a.hi-b.hi).map(f=>{
++            let lane=ends.findIndex(end=>end+10<f.lo);if(lane<0)lane=ends.length;ends[lane]=f.hi;return {...f,lane};
++        });
++        for(const f of placed){
++            const railY=y-22-(f.lane+1)*(generationPitch-nodeHeight-44)/(ends.length+1);
++            const parents=[...new Set(f.es.map(e=>e.fromPersonId))];
++            const children=[...new Set(f.es.map(e=>e.toPersonId))];
++            add([[f.lo,railY],[f.hi,railY]],f.es);
++            for(const p of parents){const n=nodeIndex.get(p)!;add([[center(n),n.y+n.height],[center(n),railY]],f.es.filter(e=>e.fromPersonId===p));}
++            for(const c of children){const n=nodeIndex.get(c)!;add([[center(n),railY],[center(n),n.y]],f.es.filter(e=>e.toPersonId===c));}
++        }
++    }
++    // Marriage line between adjacent partners; non-adjacent partners travel above
++    // their row rather than through another person's card.
++    const spouseBands=new Map<number,Array<{e:TreeDisplayEdge;lo:number;hi:number}>>();
++    for(const e of edges)if(SPOUSE_KINDS.has(e.kind)){
++        const a=nodeIndex.get(e.fromPersonId)!, b=nodeIndex.get(e.toPersonId)!;
++        const [l,r]=a.x<b.x?[a,b]:[b,a];
++        if(Math.abs(l.y-r.y)<.01 && !cards.some(n=>n.y===l.y&&n.x>l.x&&n.x<r.x)){
++            add([[l.x+l.width,l.y+l.height/2],[r.x,r.y+r.height/2]],[e],true);
++        }else if(l.y===r.y){
++            const band=spouseBands.get(l.y)??[];band.push({e,lo:center(l),hi:center(r)});spouseBands.set(l.y,band);
++        }else exceptional.push(e);
++    }
++    for(const [y,band] of spouseBands){
++        const ends:number[]=[];
++        for(const f of band.sort((a,b)=>a.lo-b.lo)){
++            let lane=ends.findIndex(v=>v+5<f.lo);if(lane<0)lane=ends.length;ends[lane]=f.hi;
++            const ry=y-4-3*(lane+1);
++            add([[f.lo,y],[f.lo,ry],[f.hi,ry],[f.hi,y]],[f.e],true);
++        }
++    }
++    // Non-adjacent or inconsistent generations go around the component, never
++    // through intermediate cards. Dedicated outer columns separate these links.
++    exceptional.forEach(e=>{
++        const a=nodeIndex.get(e.fromPersonId)!, b=nodeIndex.get(e.toPersonId)!;
++        const lane=outerLane.get(a.personId)!;
++        const side=lane.right+18+12*lane.used++, ay=a.y+a.height+12, by=b.y-12;
++        add([[center(a),a.y+a.height],[center(a),ay],[side,ay],[side,by],[center(b),by],[center(b),b.y]],[e],SPOUSE_KINDS.has(e.kind));
++    });
++    const actualOrientation=orientation;
++    if(actualOrientation==='horizontal'){
++        // Preserve the established orientation toggle: transpose coordinates but
++        // keep the card dimensions; adjust ports with the same affine transform.
++        for(const n of cards){const x=n.x;n.x=n.y;n.y=x;const w=n.width;n.width=n.height;n.height=w;}
++        for(const r of routes)r.points=r.points.map(([x,y])=>[y,x]);
++    }
++    const bounds=computeBounds(cards);
++    for(const r of routes)for(const [x,y] of r.points){bounds.minX=Math.min(bounds.minX,x);bounds.minY=Math.min(bounds.minY,y);bounds.maxX=Math.max(bounds.maxX,x);bounds.maxY=Math.max(bounds.maxY,y);}
++    bounds.width=bounds.maxX-bounds.minX;bounds.height=bounds.maxY-bounds.minY;
++    return {perspective:'whole',orientation:actualOrientation,rootPersonId:root,nodes:cards,edges,
++        bounds,maxGenerationUp:cards.reduce((m,n)=>Math.max(m,n.generation),0),
 +        maxGenerationDown:cards.reduce((m,n)=>Math.max(m,-n.generation),0),repeatOccurrenceCount:0,
-+        occurrenceByPersonId:buildOccurrenceIndex(cards),relationshipPath:null,componentCount:components.length};
++        occurrenceByPersonId:buildOccurrenceIndex(cards),relationshipPath:null,componentCount:components.length,wholeRoutes:routes};
++
 +}
 +
  export function computeTreeLayout(
@@ -1189,7 +1452,12 @@ index c21407d..00a1b06 100644
  	options: TreeLayoutOptions
  ): TreeLayoutResult {
  	const index = buildGraphIndex(bundle);
-@@ -826,7 +944,11 @@ export function computeTreeLayout(
+-	const orientation: TreeOrientation = options.orientation ?? 'horizontal';
++	const orientation: TreeOrientation = options.orientation ?? (options.perspective==='whole'?'vertical':'horizontal');
+ 	const nodeWidth = options.nodeWidth ?? 220;
+ 	const nodeHeight = options.nodeHeight ?? 76;
+ 	const levelGap = options.levelGap ?? (orientation === 'horizontal' ? 76 : 64);
+@@ -826,7 +1103,11 @@ export function computeTreeLayout(
  		};
  	}
  
@@ -1202,7 +1470,7 @@ index c21407d..00a1b06 100644
  	if (options.perspective === 'path') {
  		const targetId =
  			options.targetPersonId && index.personMap.has(options.targetPersonId)
-@@ -921,7 +1043,10 @@ export function computeTreeLayout(
+@@ -921,7 +1202,10 @@ export function computeTreeLayout(
  		const ringWidth = options.fanRingWidth ?? 78;
  		const sweep = options.fanSweepRadians ?? Math.PI * 2;
  		const startOffset = options.fanStartAngle ?? -Math.PI / 2;
@@ -1214,7 +1482,7 @@ index c21407d..00a1b06 100644
  
  		const nodes: TreeDisplayNode[] = [];
  		const edges: TreeDisplayEdge[] = [];
-@@ -961,15 +1086,19 @@ export function computeTreeLayout(
+@@ -961,15 +1245,19 @@ export function computeTreeLayout(
  		};
  		nodes.push(rootNode);
  
@@ -1237,7 +1505,7 @@ index c21407d..00a1b06 100644
  			const anglePerSlot = sweep / slotCount;
  			const innerRadius = centerRadius + (gen - 1) * ringWidth;
  			const outerRadius = innerRadius + ringWidth;
-@@ -1038,12 +1167,16 @@ export function computeTreeLayout(
+@@ -1038,12 +1326,16 @@ export function computeTreeLayout(
  				if (!isRepeat && !lineageStack.has(pLink.parentId)) {
  					const nextStack = new Set(lineageStack);
  					nextStack.add(pLink.parentId);
@@ -1256,7 +1524,7 @@ index c21407d..00a1b06 100644
  
  		return {
  			perspective: 'fan',
-@@ -1053,6 +1186,7 @@ export function computeTreeLayout(
+@@ -1053,6 +1345,7 @@ export function computeTreeLayout(
  			edges,
  			bounds: computeBounds(nodes),
  			maxGenerationUp: maxObservedGen,
@@ -1435,7 +1703,7 @@ index f877499..be4b3c3 100644
  		return null;
  	}
 diff --git a/apps/web/src/lib/stores/archive.svelte.ts b/apps/web/src/lib/stores/archive.svelte.ts
-index d7bc4c8..dfd29e2 100644
+index d7bc4c8..6fac29a 100644
 --- a/apps/web/src/lib/stores/archive.svelte.ts
 +++ b/apps/web/src/lib/stores/archive.svelte.ts
 @@ -1,3 +1,5 @@
@@ -1464,7 +1732,15 @@ index d7bc4c8..dfd29e2 100644
  	sourceLabel = $state<string>('');
  	loading = $state<boolean>(false);
  	error = $state<string | null>(null);
-@@ -393,6 +398,13 @@ export class ArchiveStore {
+@@ -381,6 +386,7 @@ export class ArchiveStore {
+ 		const modeParam = params.get('mode') as TreePerspective | null;
+ 		if (modeParam && VALID_TREE_MODES.has(modeParam)) {
+ 			this.treeMode = modeParam;
++			if (modeParam === 'whole') this.treeOrientation = 'vertical';
+ 		}
+ 
+ 		const themeParam = params.get('theme');
+@@ -393,6 +399,13 @@ export class ArchiveStore {
  		if (typeof window === 'undefined') return;
  		try {
  			const url = new URL(window.location.href);
@@ -1478,7 +1754,7 @@ index d7bc4c8..dfd29e2 100644
  			// Preserve `?data=` if present
  			const dataOverride = url.searchParams.get('data');
  			const nextParams = new URLSearchParams();
-@@ -453,7 +465,7 @@ export class ArchiveStore {
+@@ -453,7 +466,7 @@ export class ArchiveStore {
  	}
  
  	private applyBundle(
@@ -1487,7 +1763,7 @@ index d7bc4c8..dfd29e2 100644
  		sourceKind: ArchiveSourceKind,
  		sourceLabel: string,
  		warnings: string[] = []
-@@ -462,6 +474,7 @@ export class ArchiveStore {
+@@ -462,6 +475,7 @@ export class ArchiveStore {
  		bundle = withAncestralLines(bundle);
  		this.bundle = bundle;
  		this.sourceKind = sourceKind;
@@ -1495,7 +1771,7 @@ index d7bc4c8..dfd29e2 100644
  		this.sourceLabel = sourceLabel;
  		this.warnings = warnings;
  		this.error = null;
-@@ -516,22 +529,22 @@ export class ArchiveStore {
+@@ -516,22 +530,22 @@ export class ArchiveStore {
  			}
  
  			if (import.meta.env.DEV) {
@@ -1524,7 +1800,7 @@ index d7bc4c8..dfd29e2 100644
  				return;
  			}
  
-@@ -552,18 +565,18 @@ export class ArchiveStore {
+@@ -552,18 +566,18 @@ export class ArchiveStore {
  
  	async loadLocalFile(
  		file: File,
@@ -1548,7 +1824,7 @@ index d7bc4c8..dfd29e2 100644
  				this.lastOpfsSaveSucceeded = saved;
  				if (saved) this.hasOpfsSaved = true;
  			}
-@@ -578,6 +591,11 @@ export class ArchiveStore {
+@@ -578,6 +592,11 @@ export class ArchiveStore {
  		}
  	}
  
@@ -1560,7 +1836,7 @@ index d7bc4c8..dfd29e2 100644
  	async restoreFromOpfs(): Promise<boolean> {
  		this.loading = true;
  		this.error = null;
-@@ -587,18 +605,11 @@ export class ArchiveStore {
+@@ -587,18 +606,11 @@ export class ArchiveStore {
  				this.hasOpfsSaved = false;
  				return false;
  			}
@@ -1584,6 +1860,14 @@ index d7bc4c8..dfd29e2 100644
  			this.hasOpfsSaved = true;
  			return true;
  		} catch (err) {
+@@ -639,6 +651,7 @@ export class ArchiveStore {
+ 	}
+ 
+ 	setTreeMode(mode: TreePerspective): void {
++		if (mode === 'whole' && this.treeMode !== 'whole') this.treeOrientation = 'vertical';
+ 		this.treeMode = mode;
+ 		this.syncUrl();
+ 	}
 diff --git a/apps/web/src/lib/ui/format.ts b/apps/web/src/lib/ui/format.ts
 index 916e007..faa0beb 100644
 --- a/apps/web/src/lib/ui/format.ts
@@ -1700,12 +1984,187 @@ index 2f98e6d..abcd2cf 100644
  		adapter: adapter({
  			pages: 'build',
  			assets: 'build',
+diff --git a/packages/core/src/gedcom.ts b/packages/core/src/gedcom.ts
+index 487ce31..c000956 100644
+--- a/packages/core/src/gedcom.ts
++++ b/packages/core/src/gedcom.ts
+@@ -51,6 +51,27 @@ function restriction(line: Line) {
+   }
+   return undefined;
+ }
++/** GEDCOM coordinate values may be N/S/E/W-prefixed or signed decimals. */
++function coordinate(raw: string | undefined, axis: 'lat'|'lng'): number | undefined {
++  if (!raw) return undefined;
++  const match=/^([NSEW])?\s*([+-]?(?:\d+(?:\.\d*)?|\.\d+))$/i.exec(raw.trim());
++  if(!match)return undefined;
++  const direction=match[1]?.toUpperCase();
++  if(direction && !(axis==='lat'?'NS':'EW').includes(direction))return undefined;
++  const n=Number(match[2]);
++  if(direction && n<0)return undefined;
++  const value=(direction==='S'||direction==='W')?-n:n;
++  return Number.isFinite(value)&&Math.abs(value)<=(axis==='lat'?90:180)?value:undefined;
++}
++function mapCoordinates(placeNode: Line | undefined): {lat:number;lng:number}|undefined {
++  if(!placeNode||restriction(placeNode))return undefined;
++  const map=children(placeNode,'MAP')[0];
++  if(!map||restriction(map))return undefined;
++  const lati=children(map,'LATI')[0], long=children(map,'LONG')[0];
++  if(!lati||!long||restriction(lati)||restriction(long))return undefined;
++  const lat=coordinate(lati.value,'lat'),lng=coordinate(long.value,'lng');
++  return lat===undefined||lng===undefined?undefined:{lat,lng};
++}
+ function parseLines(text: string, warnings: string[]) {
+   const roots: Line[] = [],
+     stack: Line[] = [];
+@@ -144,6 +165,28 @@ export function parseGedcomToArchive(
+       return restriction(n) || restriction(note) ? [] : [note.value];
+     });
+   }
++  function explicitNarrative(line: Line, person: PrivatePerson) {
++    if(person.restriction || restriction(line))return;
++    for(const item of line.children){
++      if(!['_STORY','_QUESTION','NOTE','SNOTE'].includes(item.tag)||restriction(item))continue;
++      const linked=records.get(item.value.trim())??item;
++      if(restriction(linked))continue;
++      const type=(field(item,'TYPE')??field(linked,'TYPE')??'').trim().toLowerCase();
++      const kind=item.tag==='_STORY'?'story':item.tag==='_QUESTION'?'question':type;
++      if(kind!=='story'&&kind!=='question')continue;
++      const body=(linked.value||field(linked,'TEXT')||'').trim();
++      if(!body)continue;
++      if(kind==='story'){
++        const title=field(item,'TITL')??field(linked,'TITL')??'Recorded family story';
++        archive.stories.push({id:'story_ged_'+(archive.stories.length+1),title,subtitle:'Imported from GEDCOM · unreviewed',
++          era:'',region:'',tag:'discovery',personIds:[person.id],placeIds:[],summary:body,body});
++      }else{
++        archive.mysteries??=[];
++        archive.mysteries.push({id:'question_ged_'+(archive.mysteries.length+1),personId:person.id,
++          personName:person.displayName,prompt:body,whatWouldUnlock:'Research question recorded in GEDCOM',priority:'medium'});
++      }
++    }
++  }
+   const media = new Map<string, PrivateMediaItem>();
+   const restrictedMediaPaths = new Set<string>();
+   const normalizeMediaPath = (src: string) =>
+@@ -200,15 +243,16 @@ export function parseGedcomToArchive(
+     });
+     return refs.length ? refs : undefined;
+   }
+-  function event(line: Line, ids: string[]) {
++  function event(line: Line, ids: string[], enclosingRestricted = false) {
+     const kind = tags[line.tag]!;
+     const dateNode = children(line, "DATE")[0];
+     const placeNode = children(line, "PLAC")[0];
+     const raw = dateNode && !restriction(dateNode) ? dateNode.value.trim() : undefined;
+     const label = placeNode && !restriction(placeNode) ? placeNode.value.trim() : undefined;
+     const date = raw ? parseFuzzyDate(raw) : undefined;
+-    const placeId = label ? place(label) : undefined;
+     const privateOnly = Boolean(restriction(line));
++    const coords = !privateOnly && !enclosingRestricted ? mapCoordinates(placeNode) : undefined;
++    const placeId = label ? place(label, coords ? {...coords,precision:'exact',canonicalName:label} : {}) : undefined;
+     const e: PrivateEvent = {
+       id: "ev_" + (archive.events.length + 1),
+       personIds: ids,
+@@ -266,6 +310,7 @@ export function parseGedcomToArchive(
+     };
+     people.set(ref, p);
+     archive.people.push(p);
++    explicitNarrative(line,p);
+     archive.probandId ||= p.id;
+     p.sourceIds = cite(line, [p.id]);
+     for (const node of line.children) {
+@@ -290,7 +335,7 @@ export function parseGedcomToArchive(
+       const hasPublicDate = children(node, "DATE").some((d) => !restriction(d) && d.value.trim());
+       const hasPublicPlace = children(node, "PLAC").some((pl) => !restriction(pl) && pl.value.trim());
+       if (isDeathLike && value !== "Y" && !hasPublicDate && !hasPublicPlace) continue;
+-      const e = event(node, [p.id]);
++      const e = event(node, [p.id], Boolean(p.restriction));
+       if (e.privateOnly) continue;
+       if (e.kind === "birth") {
+         p.birth = e.date;
+@@ -446,6 +491,7 @@ export function exportArchiveToGedcom(data: PrivateArchive | PublishedBundle): s
+   const lines = ["0 HEAD", "1 SOUR Found", "1 GEDC", "2 VERS 7.0"];
+   const refs = new Map(data.people.map((p, i) => [p.id, "@I" + (i + 1) + "@"]));
+   const places = new Map(data.places.map((p) => [p.id, p.canonicalName]));
++  const placeDetails = new Map(data.places.map(p=>[p.id,p]));
+   const sources = new Map(data.sources.map((s, i) => [s.id, "@S" + (i + 1) + "@"]));
+   function write(level: number, tag: string, value?: string) {
+     const [first, ...rest] = (value ?? "").replaceAll("@", "@@").split(/\r\n?|\n/);
+@@ -477,7 +523,13 @@ export function exportArchiveToGedcom(data: PrivateArchive | PublishedBundle): s
+     if ("privateOnly" in e && e.privateOnly) write(2, "RESN", "PRIVACY");
+     if (e.date) write(2, "DATE", e.date.raw);
+     const label = e.placeLabel ?? places.get(e.placeId ?? "");
+-    if (label) write(2, "PLAC", label);
++    if (label) {
++      write(2, "PLAC", label);
++      const pl=placeDetails.get(e.placeId??'');
++      if(pl?.precision==='exact'&&pl.lat!==undefined&&pl.lng!==undefined){
++        write(3,'MAP');write(4,'LATI',String(pl.lat));write(4,'LONG',String(pl.lng));
++      }
++    }
+     if (description && tag !== "OCCU") write(2, "NOTE", description);
+     cite(2, e.sourceIds);
+   }
+@@ -530,6 +582,10 @@ export function exportArchiveToGedcom(data: PrivateArchive | PublishedBundle): s
+     if (p.occupation && !events.some((e) => e.kind === "occupation"))
+       write(1, "OCCU", p.occupation);
+     if ("privateNotes" in p) for (const note of p.privateNotes ?? []) write(1, "NOTE", note);
++    if(data.kind==='private-archive'){
++      for(const story of data.stories.filter(s=>s.personIds.includes(p.id)))write(1,'_STORY',story.body);
++      for(const question of data.mysteries??[])if(question.personId===p.id)write(1,'_QUESTION',question.prompt);
++    }
+     if ("summary" in p && p.summary) write(1, "NOTE", p.summary);
+     cite(1, p.sourceIds);
+     for (const f of families.values()) {
+diff --git a/packages/core/src/places.ts b/packages/core/src/places.ts
+index 69e1862..f0b089c 100644
+--- a/packages/core/src/places.ts
++++ b/packages/core/src/places.ts
+@@ -114,8 +114,7 @@ function add(
+     locality: precision === "city" ? name : undefined,
+     uncertaintyRadiusKm: calibrateUncertaintyKm(precision),
+   };
+-  for (const alias of [name, ...aliases]) {
+-    const k = key(alias);
++  for (const k of new Set([name, ...aliases].map(key))) {
+     names.set(k, [...(names.get(k) ?? []), item]);
+   }
+ }
+@@ -215,6 +214,29 @@ for (const [country, lat, lng, aliases, locations] of [
+     add(name, country, region ? "city" : "region", y, x, region ?? name);
+ }
+ 
++// Offline approximate centroids with explicit local-language/historical aliases.
++// Ambiguous aliases are resolved only when a larger recorded place constrains them.
++const worldPlaces: Array<[string, number, number, string[], Array<[string,number,number,string[]]>]> = [
++ ["Israel",31.4,35.0,["ישראל","Yisrael"],[
++  ["Tel Aviv",32.085,34.782,["Tel Aviv-Yafo","תל אביב","Tel Aviv Jaffa"]],["Haifa",32.794,34.989,["חיפה","Hefa"]],["Jerusalem",31.768,35.214,["ירושלים","Yerushalayim"]],["Beersheba",31.25,34.79,["Beer Sheva","באר שבע"]],["Netanya",32.33,34.86,["נתניה"]],["Ashdod",31.8,34.65,["אשדוד"]],["Nazareth",32.7,35.3,["נצרת"]],["Rishon LeZion",31.97,34.8,["ראשון לציון"]],["Petah Tikva",32.09,34.89,["פתח תקווה"]],["Safed",32.97,35.5,["צפת","Tzfat"]],["Tiberias",32.79,35.53,["טבריה"]]]],
++ ["Palestine",31.9,35.2,["فلسطين","Palestinian Territories","West Bank and Gaza","Mandatory Palestine"],[
++  ["Ramallah",31.9,35.2,["رام الله"]],["Gaza",31.5,34.46,["غزة","Gaza City"]],["Bethlehem",31.704,35.207,["بيت لحم"]],["Nablus",32.22,35.26,["نابلس"]],["Hebron",31.53,35.1,["الخليل"]]]],
++ ["Poland",52.1,19.4,["Polska","Polen","PL"],[
++  ["Warsaw",52.23,21.01,["Warszawa","Warschau"]],["Kraków",50.06,19.94,["Krakow","Cracow","Krakau"]],["Łódź",51.76,19.46,["Lodz","Litzmannstadt"]],["Wrocław",51.11,17.03,["Wroclaw","Breslau"]],["Gdańsk",54.35,18.65,["Gdansk","Danzig"]],["Poznań",52.41,16.93,["Poznan","Posen"]],["Lublin",51.25,22.57,[]],["Białystok",53.13,23.17,["Bialystok"]],["Katowice",50.26,19.02,["Kattowitz"]],["Radom",51.4,21.15,[]]]],
++ ["Ukraine",49.0,31.4,["Україна","UA","Ukraina"],[
++  ["Kyiv",50.45,30.52,["Kiev","Київ","Киев"]],["Lviv",49.84,24.03,["Lvov","Lwow","Lwów","Lemberg","Львів"]],["Odesa",46.48,30.73,["Odessa","Одеса"]],["Kharkiv",49.99,36.23,["Kharkov","Харків"]],["Dnipro",48.46,35.04,["Dnipropetrovsk","Ekaterinoslav"]],["Chernivtsi",48.29,25.94,["Czernowitz","Cernauti","Чернівці"]],["Ternopil",49.55,25.59,["Tarnopol"]],["Zhytomyr",50.25,28.66,["Zhitomir"]],["Vinnytsia",49.23,28.47,["Vinnitsa"]]]],
++ ["Romania",45.9,24.9,["România","Roumania","Rumania","RO"],[
++  ["Bucharest",44.43,26.1,["București","Bucuresti"]],["Iași",47.16,27.59,["Iasi","Jassy","Jasi"]],["Cluj-Napoca",46.77,23.59,["Cluj","Kolozsvár","Klausenburg"]],["Timișoara",45.75,21.23,["Timisoara","Temesvár"]],["Brașov",45.66,25.61,["Brasov","Kronstadt"]],["Constanța",44.18,28.65,["Constanta"]],["Sibiu",45.79,24.15,["Hermannstadt"]],["Oradea",47.05,21.94,["Nagyvárad"]]]],
++ ["New Zealand",-41.2,174.8,["NZ","Aotearoa"],[
++  ["Auckland",-36.85,174.76,["Tāmaki Makaurau"]],["Wellington",-41.29,174.78,["Te Whanganui-a-Tara"]],["Christchurch",-43.53,172.63,["Ōtautahi"]],["Dunedin",-45.87,170.5,["Ōtepoti"]],["Hamilton",-37.79,175.28,[]],["Nelson",-41.27,173.28,[]]]],
++ ["Australia",-25.3,133.8,["AU","Commonwealth of Australia"],[
++  ["Sydney",-33.87,151.21,[]],["Melbourne",-37.81,144.96,[]],["Brisbane",-27.47,153.03,[]],["Perth",-31.95,115.86,[]],["Adelaide",-34.93,138.6,[]],["Canberra",-35.28,149.13,[]],["Hobart",-42.88,147.33,[]],["Darwin",-12.46,130.84,[]],["Gold Coast",-28.02,153.43,[]]]]
++];
++for(const [country,lat,lng,aliases,cities] of worldPlaces){
++ add(country,country,'country',lat,lng,undefined,undefined,aliases);
++ for(const [city,y,x,cityAliases] of cities)add(city,country,'city',y,x,undefined,undefined,cityAliases);
++}
++
+ export function lookupOfflinePlace(rawPlace: string): Partial<Place> | null {
+   const parts = rawPlace.split(/[,;]+/).map(key);
+   let match: Partial<Place> | undefined;
 diff --git a/apps/web/src/lib/engine/local-view.ts b/apps/web/src/lib/engine/local-view.ts
 new file mode 100644
-index 0000000..743d532
+index 0000000..4a6192d
 --- /dev/null
 +++ b/apps/web/src/lib/engine/local-view.ts
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,119 @@
 +import { computeMigrationCorridors, explainLivingStatuses } from '@found/core';
 +import type { BundleStats, FuzzyDate, PrivateArchive, PublishedBundle, PublishedBundleData } from '@found/core/schema';
 +
@@ -1714,6 +2173,8 @@ index 0000000..743d532
 +  kind: 'local-view';
 +  projectionMode: 'local-private';
 +  localRecordText: Record<string, string>;
++  localNotes: Record<string, string[]>;
++  localLivingStatus: Record<string, PrivateArchive['people'][number]['livingStatus']>;
 +};
 +export type ViewerBundle = PublishedBundle | LocalViewerBundle;
 +
@@ -1772,7 +2233,7 @@ index 0000000..743d532
 +    ...p,
 +    isLiving: p.livingStatus === 'living' || (!p.death && p.livingStatus !== 'deceased' && !!living.get(p.id)?.protected),
 +    isRedactedPlaceholder: false,
-+    summary: [...new Set([privateSummary, publicSummary?.text, ...(privateNotes ?? [])].filter(Boolean))].join('\n\n') || undefined
++    summary: [...new Set([privateSummary, publicSummary?.text].filter(Boolean))].join('\n\n') || undefined
 +  }));
 +  const events = archive.events.map(({ privateDescription, reviewedDescription, ...e }) => ({
 +    ...e, description: privateDescription ?? reviewedDescription?.text
@@ -1818,15 +2279,17 @@ index 0000000..743d532
 +    kind: 'local-view', projectionMode: 'local-private', schemaVersion: archive.schemaVersion,
 +    archiveId: archive.archiveId, title: archive.title, subtitle: archive.subtitle,
 +    probandId: archive.probandId, generatedAt: archive.generatedAt, people, events,
-+    relationships, places, sources, media, stories, mysteries, corridors, stats, localRecordText
++    relationships, places, sources, media, stories, mysteries, corridors, stats, localRecordText,
++    localNotes: Object.fromEntries(archive.people.map(p=>[p.id,p.privateNotes??[]])),
++    localLivingStatus: Object.fromEntries(archive.people.map(p=>[p.id,p.livingStatus]))
 +  };
 +}
 diff --git a/apps/web/test/local-view.test.ts b/apps/web/test/local-view.test.ts
 new file mode 100644
-index 0000000..07e1f1f
+index 0000000..c26b845
 --- /dev/null
 +++ b/apps/web/test/local-view.test.ts
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,133 @@
 +import { describe, expect, test } from 'bun:test';
 +import { zipSync } from 'fflate';
 +import { parseGedcomToArchive, projectToPublicBundle, validatePublishedBundle } from '@found/core';
@@ -1886,12 +2349,86 @@ index 0000000..07e1f1f
 +    expect(result.bundle.media.some(m => m.mentions.includes('p_I1'))).toBe(true);
 +  });
 +});
++
++test('DEAT Y proves deceased without date, RESN is local-only, and multiline notes are separate', () => {
++    const text=[
++        '0 HEAD','1 GEDC','2 VERS 5.5.1','1 CHAR UTF-8',
++        '0 @I1@ INDI','1 NAME Fictional /Person/','1 DEAT Y',
++        '1 NOTE First line','2 CONT Second line','2 CONC continued','1 NOTE Separate note',
++        '1 NOTE @N1@','0 @N1@ NOTE Linked note','1 CONT Linked second line',
++        '0 @I2@ INDI','1 NAME Private /Example/','1 RESN privacy','1 DEAT Y',
++        '1 NOTE Fictional private notes','0 TRLR'
++    ].join('\n');
++    const data=new TextEncoder().encode(text);
++    const b=importFile('fictional.ged',data).bundle;
++    if(b.kind!=='local-view')throw new Error('expected local bundle');
++    expect(b.localLivingStatus.p_I1).toBe('deceased');
++    expect(b.people.find(p=>p.id==='p_I1')?.isLiving).toBe(false);
++    expect(b.people.find(p=>p.id==='p_I1')?.death).toBeUndefined();
++    expect(b.localNotes.p_I1).toEqual(['First line\nSecond linecontinued','Separate note','Linked note\nLinked second line']);
++    expect(b.people.find(p=>p.id==='p_I1')?.summary).toBeUndefined();
++    expect(b.people.find(p=>p.id==='p_I2')?.displayName).toContain('Private');
++    expect(b.localNotes.p_I2).toEqual(['Fictional private notes']);
++    expect(JSON.stringify(searchArchive(b,'Linked second line'))).toContain('Fictional Person');
++    const pub=importFile('fictional.ged',data,true).bundle;
++    expect(JSON.stringify(pub)).not.toContain('Fictional private notes');
++    expect(JSON.stringify(pub)).not.toContain('Private Example');
++    expect(pub.people.find(p=>p.displayName==='Fictional Person')?.isLiving).toBe(false);
++});
++
++test('historical significance does not infer fame from an address or private notes', async () => {
++    const {computeSignificanceHierarchy}=await import('../src/lib/engine/dataset-views');
++    const data=new TextEncoder().encode([
++      '0 HEAD','1 GEDC','2 VERS 5.5.1','1 CHAR UTF-8','0 @I1@ INDI','1 NAME Ordinary /Citizen/',
++      '1 OCCU Resident of Rembrandt Street','1 NOTE Lived near Parliament and Cambridge',
++      '1 DEAT Y','0 TRLR'
++    ].join('\n'));
++    const b=importFile('fictional.ged',data).bundle;
++    const item=computeSignificanceHierarchy(b).byPersonId.get('p_I1');
++    expect(item?.tier).not.toBe(1);
++    expect(item?.tier).not.toBe(2);
++});
++
++test('explicit stories/questions, map coordinates and offline country fallback remain local-safe', async () => {
++    const {lookupOfflinePlace}=await import('@found/core');
++    const source=[
++        '0 HEAD','1 GEDC','2 VERS 5.5.1','1 CHAR UTF-8',
++        '0 @I1@ INDI','1 NAME Synthetic /Explorer/','1 DEAT Y',
++        '1 _STORY A recorded fictional story','2 CONT Continuation',
++        '1 NOTE @N1@','2 TYPE question',
++        '1 NOTE Ordinary unclassified note',
++        '1 _STORY Hidden fictional story','2 RESN privacy',
++        '1 BIRT','2 PLAC Fictional village, Poland','3 MAP','4 LATI N52.123','4 LONG E21.123',
++        '1 RESI','2 PLAC Unknown town, Australia','3 MAP','4 LATI 100','4 LONG 135',
++        '1 RESI','2 PLAC Fictional location, Israel','3 MAP','4 LATI N32.123','4 LONG E34.123','4 RESN privacy',
++        '0 @N1@ NOTE Recorded fictional question?','1 CONT Follow-up',
++        '0 TRLR'
++    ].join('\n');
++    const data=new TextEncoder().encode(source);
++    const local=importFile('fictional.ged',data).bundle;
++    if(local.kind!=='local-view')throw new Error('local expected');
++    expect(local.stories.length).toBe(2);
++    expect(local.stories[0]?.body).toContain('Continuation');
++    expect(local.mysteries[0]?.prompt).toContain('Follow-up');
++    const pl=local.places.find(p=>p.canonicalName==='Fictional village, Poland');
++    expect(pl?.lat).toBe(52.123);expect(pl?.lng).toBe(21.123);expect(pl?.precision).toBe('exact');
++    const au=local.places.find(p=>p.country==='Australia');
++    expect(au?.precision).toBe('country');expect(au?.lat).toBe(-25.3);
++    const publicView=importFile('fictional.ged',data,true).bundle;
++    expect(publicView.stories.length).toBe(0);
++    expect(JSON.stringify(publicView)).not.toContain('Recorded fictional question?');
++    expect(JSON.stringify(publicView)).not.toContain('Hidden fictional story');
++    expect(JSON.stringify(publicView)).not.toContain('34.123');
++    for(const [query,country] of [['Warszawa','Poland'],['Lemberg','Ukraine'],['Bucuresti','Romania'],['Haifa','Israel'],['Unknown town, New Zealand','New Zealand'],['Sydney, Australia','Australia']]){
++      expect(lookupOfflinePlace(query!)?.country).toBe(country!);
++    }
++});
 diff --git a/apps/web/test/tree-whole.test.ts b/apps/web/test/tree-whole.test.ts
 new file mode 100644
-index 0000000..a461c03
+index 0000000..b7e6408
 --- /dev/null
 +++ b/apps/web/test/tree-whole.test.ts
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,125 @@
 +import { describe, expect, test } from 'bun:test';
 +import type { PrivateArchive, Relationship } from '@found/core/schema';
 +import { createLocalViewerBundle } from '../src/lib/engine/local-view';
@@ -1968,4 +2505,52 @@ index 0000000..a461c03
 +        expect(result.maxGenerationUp).toBe(48);
 +        expect(result.layoutWarning).toContain('48');
 +    });
++});
++
++test('family-aware layout keeps couples and siblings adjacent, and routes outside cards', () => {
++    const archive=syntheticArchive(544);
++    archive.relationships=[];
++    // A wide five-generation family: each couple has 3 children, with spouses
++    // from outside the family. Additional isolated records are retained.
++    let next=2, generation=[0];
++    const add=(a:number,b:number,kind:Relationship['kind'])=>archive.relationships.push({id:'family'+archive.relationships.length,fromId:'p'+a,toId:'p'+b,kind,epistemic:'candidate'});
++    add(0,1,'spouse');
++    let spouses=new Map([[0,1]]);
++    for(let depth=0;depth<5;depth++){
++        const newGen:number[]=[];const newSpouses=new Map<number,number>();
++        for(const parent of generation)for(let j=0;j<3 && next+1<544;j++){
++            const child=next++, partner=next++;
++            add(parent,child,'biological_parent');add(spouses.get(parent)!,child,'biological_parent');
++            add(child,partner,'spouse');newGen.push(child);newSpouses.set(child,partner);
++        }
++        generation=newGen;spouses=newSpouses;
++    }
++    const bundle=createLocalViewerBundle(archive,2026);
++    const result=computeTreeLayout(bundle,{perspective:'whole',rootPersonId:'p0'});
++    expect(result.orientation).toBe('vertical');
++    expect(result.nodes.length).toBe(544);
++    const nodes=new Map(result.nodes.map(n=>[n.personId,n]));
++    expect(nodes.get('p0')!.y).toBeLessThan(nodes.get('p2')!.y);
++    expect(nodes.get('p0')!.y).toBe(nodes.get('p1')!.y);
++    const routes=result.wholeRoutes!;
++    expect(routes.length).toBeGreaterThan(0);
++    const segments=routes.flatMap(r=>r.points.slice(1).map((b,i)=>({a:r.points[i]!,b})));
++    const intersects=segments.filter(({a,b})=>result.nodes.some(n=>{
++        const [x1,y1]=a,[x2,y2]=b;
++        return x1===x2 ? x1>n.x+.001&&x1<n.x+n.width-.001&&Math.max(y1,y2)>n.y+.001&&Math.min(y1,y2)<n.y+n.height-.001 :
++            y1===y2&&y1>n.y+.001&&y1<n.y+n.height-.001&&Math.max(x1,x2)>n.x+.001&&Math.min(x1,x2)<n.x+n.width-.001;
++    }));
++    expect(intersects.length).toBe(0);
++    // Intersecting sibling rails must be separated; identical shared unions are one segment.
++    let crossings=0, overlaps=0;
++    for(let i=0;i<segments.length;i++)for(let j=i+1;j<segments.length;j++){
++        const {a,b}=segments[i]!,{a:c,b:d}=segments[j]!;
++        const ah=a[1]===b[1],ch=c[1]===d[1];
++        const inside=(v:number,l:number,r:number)=>v>Math.min(l,r)+.001&&v<Math.max(l,r)-.001;
++        if(ah!==ch){const h=ah?[a,b]:[c,d],v=ah?[c,d]:[a,b];if(inside(v[0]![0],h[0]![0],h[1]![0])&&inside(h[0]![1],v[0]![1],v[1]![1]))crossings++}
++        if(ah&&ch&&Math.abs(a[1]-c[1])<.001&&Math.min(Math.max(a[0],b[0]),Math.max(c[0],d[0]))-Math.max(Math.min(a[0],b[0]),Math.min(c[0],d[0]))>.001)overlaps++;
++    }
++    console.log('Synthetic family routing:',{people:result.nodes.length,segments:segments.length,crossings,overlappingRails:overlaps,nodeIntersections:intersects.length});
++    expect(overlaps).toBe(0);
++    expect(crossings).toBeLessThan(segments.length);
 +});
