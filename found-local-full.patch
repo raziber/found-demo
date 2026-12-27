@@ -170,6 +170,213 @@ index bcf37f7..dbb4b65 100644
  				</li>
  			</ul>
  		</section>
+diff --git a/apps/web/src/lib/components/views/TreeView.svelte b/apps/web/src/lib/components/views/TreeView.svelte
+index 5eb9db6..ee2b5e9 100644
+--- a/apps/web/src/lib/components/views/TreeView.svelte
++++ b/apps/web/src/lib/components/views/TreeView.svelte
+@@ -36,6 +36,7 @@
+ 	import { fadeIn, fadeOut, popIn, popOut, sheetIn, sheetOut } from '$lib/ui/motion';
+ 
+ 	const MODES: Array<{ id: TreePerspective; label: string; short: string; icon: IconName }> = [
++		{ id: 'whole', label: 'Whole family', short: 'All family', icon: 'users' },
+ 		{ id: 'hourglass', label: 'Hourglass', short: 'Hourglass', icon: 'hourglass' },
+ 		{ id: 'pedigree', label: 'Pedigree', short: 'Pedigree', icon: 'tree' },
+ 		{ id: 'descendant', label: 'Descendant', short: 'Descend.', icon: 'users' },
+@@ -66,7 +67,7 @@
+ 	let autoDepth = $state(4);
+ 	let autoResolved = $state(false);
+ 
+-	const rectMode = $derived(archiveStore.treeMode !== 'fan' && archiveStore.treeMode !== 'path');
++	const rectMode = $derived(archiveStore.treeMode !== 'fan' && archiveStore.treeMode !== 'path' && archiveStore.treeMode !== 'whole');
+ 	const effectiveDepth = $derived(depth === 'auto' ? (rectMode ? autoDepth : STORE_DEPTH) : depth);
+ 
+ 	function layoutAt(generations: number): TreeLayoutResult {
+@@ -90,6 +91,7 @@
+ 	const mode = $derived(layout.perspective);
+ 	const isFan = $derived(mode === 'fan');
+ 	const isPath = $derived(mode === 'path');
++	const isWhole = $derived(mode === 'whole');
+ 	const vertical = $derived(layout.orientation === 'vertical' && !isFan);
+ 	const zoomTier = $derived(getSemanticZoomTier(cam.k));
+ 	const pathTarget = $derived(
+@@ -164,7 +166,7 @@
+ 			);
+ 			const atEdge =
+ 				!isPath &&
+-				!isFan &&
++				!isFan && !isWhole &&
+ 				(node.side === 'ancestor' || node.side === 'root') &&
+ 				node.parentOccurrenceIds.length === 0 &&
+ 				!node.isRepeatOccurrence &&
+@@ -198,7 +200,7 @@
+ 	function elbow(a: TreeDisplayNode, b: TreeDisplayNode, edge: TreeDisplayEdge): string {
+ 		const spouse = edge.kind === 'spouse' || edge.kind === 'partner';
+ 		let alongX = !vertical;
+-		if (spouse) alongX = Math.abs(a.x - b.x) > Math.abs(a.y - b.y);
++		if (spouse || (isWhole && a.generation === b.generation)) alongX = Math.abs(a.x - b.x) > Math.abs(a.y - b.y);
+ 		if (alongX) {
+ 			const [l, r] = a.x <= b.x ? [a, b] : [b, a];
+ 			const sx = l.x + l.width;
+@@ -254,7 +256,7 @@
+ 			else adjacency.set(from, [{ to, edgeId }]);
+ 		};
+ 		for (const edge of layout.edges) {
+-			if (edge.kind === 'spouse' || edge.kind === 'partner') continue;
++			if (!isWhole && (edge.kind === 'spouse' || edge.kind === 'partner')) continue;
+ 			link(edge.fromOccurrenceId, edge.toOccurrenceId, edge.id);
+ 			link(edge.toOccurrenceId, edge.fromOccurrenceId, edge.id);
+ 		}
+@@ -448,7 +450,7 @@
+ 	});
+ 
+ 	const axis = $derived.by(() => {
+-		if (isFan || isPath) return [];
++		if (isFan || isPath || isWhole) return [];
+ 		const levels = new Map<number, { pos: number; gens: Map<number, number>; years: number[] }>();
+ 		for (const n of layout.nodes) {
+ 			if (n.side === 'spouse') continue;
+@@ -547,8 +549,8 @@
+ 	// --- Camera ---
+ 
+ 	const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+-	const MIN_K = 0.03;
+-	const MAX_K = 2.2;
++	const MIN_K = $derived(isWhole ? 0.001 : 0.03);
++	const MAX_K = $derived(isFan ? 24 : 2.2);
+ 	let animFrame = 0;
+ 	/** False until the reader pans or zooms; then the camera is theirs. */
+ 	let userMoved = false;
+@@ -617,6 +619,7 @@
+ 	function homeCamera(): Cam {
+ 		const fit = fitCamera();
+ 		const root = rootNode;
++		if (isWhole) return fit;
+ 		if (!root || isFan || isPath || layout.nodes.length <= 3 || fit.k >= 0.45) {
+ 			return isFan ? fit : { ...fit, k: Math.min(fit.k, 1), ...recentre(fit, Math.min(fit.k, 1)) };
+ 		}
+@@ -706,7 +709,8 @@
+ 
+ 	function centreOn(node: TreeDisplayNode, minK: number) {
+ 		userMoved = true;
+-		const k = isFan ? Math.max(cam.k, 0.55) : clamp(Math.max(cam.k, minK), MIN_K, MAX_K);
++		const arcWidth = node.fan ? (node.fan.endAngle-node.fan.startAngle)*(node.fan.outerRadius+node.fan.innerRadius)/2 : Infinity;
++        const k = isFan ? clamp(Math.max(cam.k, 0.55, 15/arcWidth), MIN_K, MAX_K) : clamp(Math.max(cam.k, minK), MIN_K, MAX_K);
+ 		const cx = isFan ? node.x : node.x + node.width / 2;
+ 		const cy = isFan ? node.y : node.y + node.height / 2;
+ 		const availW = stageW - leftInset;
+@@ -833,6 +837,7 @@
+ 
+ 	function viewAs(personId: string) {
+ 		picker = null;
++		if (isWhole) { jumpTo(personId); return; }
+ 		archiveStore.setPerspectiveRoot(personId);
+ 	}
+ 
+@@ -1052,7 +1057,7 @@
+ 		</div>
+ 
+ 		<div class="perspective">
+-			<span class="kicker persp-label">View as</span>
++			<span class="kicker persp-label">{isWhole ? 'Find person' : 'View as'}</span>
+ 			<div class="pop-anchor">
+ 				<button
+ 					type="button"
+@@ -1062,23 +1067,23 @@
+ 					onclick={() => (picker = picker === 'root' ? null : 'root')}
+ 				>
+ 					<Icon name="target" size={14} />
+-					<span class="truncate">{rootPerson ? personDisplayName(rootPerson) : 'Choose a person'}</span>
++					<span class="truncate">{isWhole ? 'Find any person' : rootPerson ? personDisplayName(rootPerson) : 'Choose a person'}</span>
+ 					<Icon name="chevron-down" size={13} />
+ 				</button>
+ 				{#if picker === 'root'}
+ 					<div class="pop float" role="dialog" aria-label="View the tree as" in:popIn={{ y: -6 }} out:popOut>
+ 						<PersonPicker
+ 							autofocus
+-							placeholder="View the tree as…"
++							placeholder={isWhole ? 'Find anyone in the family…' : 'View the tree as…'}
+ 							suggestions={rootSuggestions}
+ 							suggestionsLabel="Home, selected & notable"
+-							excludeId={isPath ? null : rootId}
++							excludeId={isPath || isWhole ? null : rootId}
+ 							onpick={viewAs}
+ 						/>
+ 					</div>
+ 				{/if}
+ 			</div>
+-			{#if rootId !== bundle.probandId}
++			{#if !isWhole && rootId !== bundle.probandId}
+ 				<button type="button" class="icon-btn icon-btn--line" title="Back to the home person" aria-label="Back to the home person" onclick={() => viewAs(bundle.probandId)}>
+ 					<Icon name="home" size={15} />
+ 				</button>
+@@ -1100,11 +1105,11 @@
+ 				<span class="sr-only">Generations shown</span>
+ 				<select
+ 					class="select depth-select"
+-					value={String(depth)}
+-					disabled={isPath}
++					value={isWhole ? 'auto' : String(depth)}
++					disabled={isPath || isWhole}
+ 					onchange={(e) => (depth = e.currentTarget.value === 'auto' ? 'auto' : Number(e.currentTarget.value))}
+ 				>
+-					<option value="auto">Auto · {effectiveDepth} generations</option>
++					<option value="auto">{isWhole ? 'All recorded relatives' : `Auto · ${effectiveDepth} generations`}</option>
+ 					{#each depthOptions as option (option)}
+ 						<option value={String(option)}>
+ 							{option === deepest ? `All ${option} generations` : `${option} generations back`}
+@@ -1124,8 +1129,11 @@
+ 		</div>
+ 
+ 		<div class="stats num" aria-live="polite">
+-			<span>{fmtInt(layout.nodes.length)} nodes</span>
+-			{#if !isPath}
++			<span>{fmtInt(layout.nodes.length)} {isWhole ? 'people' : 'nodes'}</span>
++            {#if isWhole}
++                <span title="Separate recorded family groups, including isolated people">{layout.componentCount} {layout.componentCount===1 ? 'group' : 'groups'}</span>
++            {/if}
++			{#if !isPath && !isWhole}
+ 				<span>+{layout.maxGenerationUp}{#if layout.maxGenerationDown > 0}/−{layout.maxGenerationDown}{/if} gen</span>
+ 			{/if}
+ 			{#if axisHasSlots && completeTo.full > 0}
+@@ -1140,6 +1148,12 @@
+ 		</div>
+ 	</div>
+ 
++    {#if isWhole}
++        <p class="tree-hint">Everyone recorded, including cousins, partners and separate family groups. Drag to pan, scroll to zoom, or use Find any person.</p>
++    {/if}
++    {#if layout.layoutWarning}
++        <p class="num" role="status" style="padding: 5px 12px">{layout.layoutWarning}</p>
++    {/if}
+ 	<!-- Stage -->
+ 	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+ 	<div
+@@ -1537,7 +1551,7 @@
+ 				<button type="button" class="icon-btn" aria-label="Zoom out" onclick={() => zoomStep(1 / 1.4)}><Icon name="minus" size={15} /></button>
+ 				<span class="zoom-sep"></span>
+ 				<button type="button" class="icon-btn" title="Fit everything" aria-label="Fit the whole tree" onclick={() => { userMoved = true; moveTo(fitCamera()); }}><Icon name="fit" size={15} /></button>
+-				<button type="button" class="icon-btn" title="Back to the focal person" aria-label="Recentre on the focal person" onclick={() => { userMoved = false; moveTo(homeCamera()); }}><Icon name="target" size={15} /></button>
++				<button type="button" class="icon-btn" title="Back to the focal person" aria-label="Recentre on the focal person" onclick={() => { userMoved = false; if (isWhole && rootNode) centreOn(rootNode, 0.8); else moveTo(homeCamera()); }}><Icon name="target" size={15} /></button>
+ 			</div>
+ 			{#if layout.nodes.length > 3 && clipped}
+ 				<!-- svelte-ignore a11y_no_static_element_interactions -->
+@@ -1776,7 +1790,15 @@
+ 		white-space: nowrap;
+ 	}
+ 
+-	/* --- Stage --- */
++	.tree-hint {
++        margin: 0;
++        padding: 5px 16px;
++        font-size: 12px;
++        color: var(--ink-3);
++        border-bottom: 1px solid var(--line);
++    }
++
++    /* --- Stage --- */
+ 	.stage {
+ 		position: relative;
+ 		flex: 1;
 diff --git a/apps/web/src/lib/engine/dataset-views.ts b/apps/web/src/lib/engine/dataset-views.ts
 index cd1f96e..cf1f377 100644
 --- a/apps/web/src/lib/engine/dataset-views.ts
@@ -802,10 +1009,10 @@ index dace054..af6b888 100644
  	try {
  		const result = processBuffer(req);
 diff --git a/apps/web/src/lib/engine/tree-layout.ts b/apps/web/src/lib/engine/tree-layout.ts
-index c21407d..a6cc7f0 100644
+index c21407d..00a1b06 100644
 --- a/apps/web/src/lib/engine/tree-layout.ts
 +++ b/apps/web/src/lib/engine/tree-layout.ts
-@@ -1,6 +1,6 @@
+@@ -1,12 +1,12 @@
 +import type { ViewerBundle } from './local-view';
  import type {
  	EpistemicGrade,
@@ -813,6 +1020,13 @@ index c21407d..a6cc7f0 100644
  	PublicPerson,
  	Relationship,
  	RelationshipKind
+ } from '@found/core/schema';
+ 
+-export type TreePerspective = 'pedigree' | 'descendant' | 'hourglass' | 'fan' | 'path';
++export type TreePerspective = 'pedigree' | 'descendant' | 'hourglass' | 'fan' | 'path' | 'whole';
+ export type TreeOrientation = 'horizontal' | 'vertical';
+ export type SemanticZoomTier = 'detail' | 'compact' | 'galaxy';
+ 
 @@ -23,7 +23,7 @@ export interface FanGeometry {
  export interface TreeDisplayNode {
  	/** Unique occurrence ID (distinct from canonical personId when pedigree collapse occurs) */
@@ -822,7 +1036,17 @@ index c21407d..a6cc7f0 100644
  	personId: string;
  	person: PublicPerson;
  	/** Signed generation relative to focal root: +1 parents, +2 grandparents, 0 root, -1 children */
-@@ -201,7 +201,7 @@ function sexRank(sex?: 'M' | 'F' | 'U'): number {
+@@ -130,6 +130,9 @@ export interface TreeLayoutResult {
+ 	repeatOccurrenceCount: number;
+ 	occurrenceByPersonId: Record<string, string[]>;
+ 	relationshipPath: RelationshipPathResult | null;
++	/** Optional explicit limitation for very deep radial charts. */
++	layoutWarning?: string;
++	componentCount?: number;
+ }
+ 
+ export interface CanvasTile {
+@@ -201,7 +204,7 @@ function sexRank(sex?: 'M' | 'F' | 'U'): number {
  	return 2;
  }
  
@@ -831,7 +1055,7 @@ index c21407d..a6cc7f0 100644
  	const personMap = new Map<string, PublicPerson>();
  	for (const p of bundle.people) {
  		personMap.set(p.id, p);
-@@ -442,7 +442,7 @@ function inferLineageSide(
+@@ -442,7 +445,7 @@ function inferLineageSide(
  }
  
  export function findRelationshipPath(
@@ -840,15 +1064,206 @@ index c21407d..a6cc7f0 100644
  	fromId: string,
  	toId: string
  ): RelationshipPathResult {
-@@ -791,7 +791,7 @@ function buildOccurrenceIndex(nodes: TreeDisplayNode[]): Record<string, string[]
+@@ -790,8 +793,123 @@ function buildOccurrenceIndex(nodes: TreeDisplayNode[]): Record<string, string[]
+ 	return map;
  }
  
++/** One card per recorded person, all links, even separate trees and isolated records.
++ * Generation layers are assigned by a cycle-safe, root-first breadth traversal.
++ * Barycentric passes group related cards; components are packed into separate shelves.
++ */
++function wholeFamilyLayout(
++    bundle: ViewerBundle, index: GraphIndex, root: string, orientation: TreeOrientation,
++    nodeWidth: number, nodeHeight: number, levelGap: number, siblingGap: number
++): TreeLayoutResult {
++    type Neighbor = { id: string; delta: number };
++    const all = [...index.personMap.keys()].sort();
++    const adj = new Map<string, Neighbor[]>(all.map(id => [id, []]));
++    const relations = bundle.relationships.filter(r => r.fromId !== r.toId && adj.has(r.fromId) && adj.has(r.toId) && (PARENT_KINDS.has(r.kind) || SPOUSE_KINDS.has(r.kind)));
++    for (const r of relations) {
++        const delta = PARENT_KINDS.has(r.kind) ? -1 : 0;
++        adj.get(r.fromId)!.push({id: r.toId, delta});
++        adj.get(r.toId)!.push({id: r.fromId, delta: -delta});
++    }
++    for (const list of adj.values()) list.sort((a,b) => a.delta - b.delta || a.id.localeCompare(b.id));
++    const rank = new Map<string, number>();
++    const components: string[][] = [];
++    // First component contains the requested focal person.
++    for (const seed of [root, ...all]) {
++        if (rank.has(seed)) continue;
++        rank.set(seed, 0);
++        const queue = [seed];
++        for (let i=0; i<queue.length; i++) {
++            const id = queue[i]!;
++            for (const n of adj.get(id)!) {
++                if (rank.has(n.id)) continue;
++                rank.set(n.id, rank.get(id)! + n.delta);
++                queue.push(n.id);
++            }
++        }
++        components.push(queue);
++    }
++    // A person may have inconsistent genealogical links; never duplicate or drop a card.
++    // Ranks are relative to the shortest recorded route to this component's starting person.
++    const generationPitch = orientation === 'horizontal' ? nodeWidth + levelGap : nodeHeight + levelGap;
++    const crossPitch = orientation === 'horizontal' ? nodeHeight + siblingGap : nodeWidth + siblingGap;
++    const cards: TreeDisplayNode[] = [];
++    const sections = components.map(ids => {
++        const layers = new Map<number, string[]>();
++        for (const id of ids) {
++            const g = rank.get(id)!;
++            const row = layers.get(g) ?? [];
++            row.push(id);
++            layers.set(g,row);
++        }
++        const keys = [...layers.keys()].sort((a,b) => a-b);
++        const positions = new Map<string, number>();
++        const register = (row: string[]) => row.forEach((id,i) => positions.set(id, i-(row.length-1)/2));
++        for (const row of layers.values()) register(row);
++        // Four alternating sweeps reduce crossings and keep spouses/siblings near one another.
++        for (let pass=0; pass<4; pass++) {
++            for (const g of pass%2 ? [...keys].reverse() : keys) {
++                const row = layers.get(g)!;
++                const bary = new Map<string,number>();
++                for (const id of row) {
++                    const neighbors = adj.get(id)!.map(n=>positions.get(n.id)).filter((v):v is number => v !== undefined);
++                    bary.set(id, neighbors.length ? neighbors.reduce((a,b)=>a+b,0)/neighbors.length : positions.get(id)!);
++                }
++                row.sort((a,b)=>bary.get(a)!-bary.get(b)! || positions.get(a)!-positions.get(b)! || a.localeCompare(b));
++                register(row);
++            }
++        }
++        const maxBreadth = Math.max(...[...layers.values()].map(row=>row.length));
++        const min = keys[0]!, max = keys[keys.length-1]!;
++        const width = orientation === 'horizontal' ? (max-min)*generationPitch+nodeWidth : (maxBreadth-1)*crossPitch+nodeWidth;
++        const height = orientation === 'horizontal' ? (maxBreadth-1)*crossPitch+nodeHeight : (max-min)*generationPitch+nodeHeight;
++        return {ids, min, max, maxBreadth, width, height, positions};
++    });
++    // Compact shelf packing: the main connected family remains first, with other components
++    // placed in their own non-overlapping rectangles instead of one very long strip.
++    const padding = Math.max(nodeWidth, nodeHeight) * .8;
++    const totalArea = sections.reduce((a,s)=>a+(s.width+padding)*(s.height+padding),0);
++    const shelfWidth = Math.max(Math.sqrt(totalArea)*1.5, ...sections.map(s=>s.width));
++    let x=0, y=0, shelfHeight=0;
++    for (const section of sections) {
++        if (x>0 && x+section.width>shelfWidth) {x=0; y+=shelfHeight+padding; shelfHeight=0;}
++        for (const id of section.ids) {
++            const person = index.personMap.get(id)!;
++            const g = rank.get(id)!;
++            const cross = (section.positions.get(id)!+(section.maxBreadth-1)/2)*crossPitch;
++            const along = (section.max-g)*generationPitch;
++            cards.push({
++                occurrenceId: 'whole:'+id, personId:id, person, generation:g, depth:Math.abs(g),
++                x:x+(orientation==='horizontal'?along:cross), y:y+(orientation==='horizontal'?cross:along),
++                width:nodeWidth, height:nodeHeight, isRepeatOccurrence:false,
++                parentOccurrenceIds:[], childOccurrenceIds:[], spouseOccurrenceIds:[],
++                side:id===root?'root':g>0?'ancestor':g<0?'descendant':'spouse'
++            });
++        }
++        x += section.width+padding;
++        shelfHeight=Math.max(shelfHeight,section.height);
++    }
++    const nodeIndex=new Map(cards.map(n=>[n.personId,n]));
++    const edges: TreeDisplayEdge[]=[];
++    for (const [i,r] of relations.entries()) {
++        const a=nodeIndex.get(r.fromId)!, b=nodeIndex.get(r.toId)!;
++        if (PARENT_KINDS.has(r.kind)) {
++            a.childOccurrenceIds.push(b.occurrenceId);
++            b.parentOccurrenceIds.push(a.occurrenceId);
++        } else {
++            a.spouseOccurrenceIds.push(b.occurrenceId);
++            b.spouseOccurrenceIds.push(a.occurrenceId);
++        }
++        edges.push({id:'whole-edge:'+i,fromOccurrenceId:a.occurrenceId,toOccurrenceId:b.occurrenceId,
++            fromPersonId:a.personId,toPersonId:b.personId,kind:r.kind,epistemic:r.epistemic});
++    }
++    return {perspective:'whole',orientation,rootPersonId:root,nodes:cards,edges,
++        bounds:computeBounds(cards),maxGenerationUp:cards.reduce((m,n)=>Math.max(m,n.generation),0),
++        maxGenerationDown:cards.reduce((m,n)=>Math.max(m,-n.generation),0),repeatOccurrenceCount:0,
++        occurrenceByPersonId:buildOccurrenceIndex(cards),relationshipPath:null,componentCount:components.length};
++}
++
  export function computeTreeLayout(
 -	bundle: PublishedBundle,
 +	bundle: ViewerBundle,
  	options: TreeLayoutOptions
  ): TreeLayoutResult {
  	const index = buildGraphIndex(bundle);
+@@ -826,7 +944,11 @@ export function computeTreeLayout(
+ 		};
+ 	}
+ 
+-	// --- 5. Relationship Path Perspective ---
++	if (options.perspective === 'whole') {
++        return wholeFamilyLayout(bundle, index, fallbackRootId, orientation, nodeWidth, nodeHeight, levelGap, siblingGap);
++    }
++
++    // --- 5. Relationship Path Perspective ---
+ 	if (options.perspective === 'path') {
+ 		const targetId =
+ 			options.targetPersonId && index.personMap.has(options.targetPersonId)
+@@ -921,7 +1043,10 @@ export function computeTreeLayout(
+ 		const ringWidth = options.fanRingWidth ?? 78;
+ 		const sweep = options.fanSweepRadians ?? Math.PI * 2;
+ 		const startOffset = options.fanStartAngle ?? -Math.PI / 2;
+-		const fanMaxGen = Math.min(maxGenUp, 7); // 2^7 = 128 outer slots keeps SVG crisp
++		// An SVG double has ~53 bits of angular precision. No artificial eight-ring cap.
++        // Beyond 48 rings, binary wedges cannot be drawn reliably; warn only if such ancestors exist.
++        const fanMaxGen = Math.min(maxGenUp, 48);
++        let precisionLimitReached = false;
+ 
+ 		const nodes: TreeDisplayNode[] = [];
+ 		const edges: TreeDisplayEdge[] = [];
+@@ -961,15 +1086,19 @@ export function computeTreeLayout(
+ 		};
+ 		nodes.push(rootNode);
+ 
+-		const walkFan = (
++		const queue: Array<{node: TreeDisplayNode; gen: number; slot: number; lineage: Set<string>}> = [];
++        const walkFan = (
+ 			childNode: TreeDisplayNode,
+ 			gen: number,
+ 			slotIndex: number,
+ 			lineageStack: Set<string>
+ 		) => {
+-			if (gen > fanMaxGen) return;
++			if (gen > fanMaxGen) {
++                if (gen <= maxGenUp && (index.parentsByChild.get(childNode.personId)?.length ?? 0) > 0) precisionLimitReached = true;
++                return;
++            }
+ 			const parents = (index.parentsByChild.get(childNode.personId) ?? []).slice(0, 2);
+-			const slotCount = 1 << gen;
++			const slotCount = 2 ** gen;
+ 			const anglePerSlot = sweep / slotCount;
+ 			const innerRadius = centerRadius + (gen - 1) * ringWidth;
+ 			const outerRadius = innerRadius + ringWidth;
+@@ -1038,12 +1167,16 @@ export function computeTreeLayout(
+ 				if (!isRepeat && !lineageStack.has(pLink.parentId)) {
+ 					const nextStack = new Set(lineageStack);
+ 					nextStack.add(pLink.parentId);
+-					walkFan(pNode, gen + 1, pSlot, nextStack);
++					queue.push({node:pNode, gen:gen+1, slot:pSlot, lineage:nextStack});
+ 				}
+ 			});
+ 		};
+ 
+-		walkFan(rootNode, 1, 0, new Set([fallbackRootId]));
++		queue.push({node:rootNode, gen:1, slot:0, lineage:new Set([fallbackRootId])});
++        for (let i=0;i<queue.length;i++) {
++            const {node,gen,slot,lineage}=queue[i]!;
++            walkFan(node,gen,slot,lineage);
++        }
+ 
+ 		return {
+ 			perspective: 'fan',
+@@ -1053,6 +1186,7 @@ export function computeTreeLayout(
+ 			edges,
+ 			bounds: computeBounds(nodes),
+ 			maxGenerationUp: maxObservedGen,
++            layoutWarning: precisionLimitReached ? 'Beyond 48 ancestral rings, fan sectors are too narrow to draw accurately. Use Pedigree for deeper ancestors.' : undefined,
+ 			maxGenerationDown: 0,
+ 			repeatOccurrenceCount: repeatCount,
+ 			occurrenceByPersonId: buildOccurrenceIndex(nodes),
 diff --git a/apps/web/src/lib/engine/worker-loader.ts b/apps/web/src/lib/engine/worker-loader.ts
 index f877499..be4b3c3 100644
 --- a/apps/web/src/lib/engine/worker-loader.ts
@@ -1020,7 +1435,7 @@ index f877499..be4b3c3 100644
  		return null;
  	}
 diff --git a/apps/web/src/lib/stores/archive.svelte.ts b/apps/web/src/lib/stores/archive.svelte.ts
-index d7bc4c8..d506704 100644
+index d7bc4c8..dfd29e2 100644
 --- a/apps/web/src/lib/stores/archive.svelte.ts
 +++ b/apps/web/src/lib/stores/archive.svelte.ts
 @@ -1,3 +1,5 @@
@@ -1029,7 +1444,15 @@ index d7bc4c8..d506704 100644
  import {
  	createDemoBundle,
  	validatePublishedBundle,
-@@ -157,8 +159,10 @@ export class ArchiveStore {
+@@ -92,6 +94,7 @@ const VALID_TREE_MODES = new Set<TreePerspective>([
+ 	'hourglass',
+ 	'descendant',
+ 	'fan',
++	'whole',
+ 	'path'
+ ]);
+ 
+@@ -157,8 +160,10 @@ export class ArchiveStore {
  	// Raw on purpose: a bundle is replaced whole, never edited in place, and the
  	// derived views walk it millions of times. Deep proxies made significance
  	// ranking on a 450-person archive take seconds instead of milliseconds.
@@ -1041,7 +1464,7 @@ index d7bc4c8..d506704 100644
  	sourceLabel = $state<string>('');
  	loading = $state<boolean>(false);
  	error = $state<string | null>(null);
-@@ -393,6 +397,13 @@ export class ArchiveStore {
+@@ -393,6 +398,13 @@ export class ArchiveStore {
  		if (typeof window === 'undefined') return;
  		try {
  			const url = new URL(window.location.href);
@@ -1055,7 +1478,7 @@ index d7bc4c8..d506704 100644
  			// Preserve `?data=` if present
  			const dataOverride = url.searchParams.get('data');
  			const nextParams = new URLSearchParams();
-@@ -453,7 +464,7 @@ export class ArchiveStore {
+@@ -453,7 +465,7 @@ export class ArchiveStore {
  	}
  
  	private applyBundle(
@@ -1064,7 +1487,7 @@ index d7bc4c8..d506704 100644
  		sourceKind: ArchiveSourceKind,
  		sourceLabel: string,
  		warnings: string[] = []
-@@ -462,6 +473,7 @@ export class ArchiveStore {
+@@ -462,6 +474,7 @@ export class ArchiveStore {
  		bundle = withAncestralLines(bundle);
  		this.bundle = bundle;
  		this.sourceKind = sourceKind;
@@ -1072,7 +1495,7 @@ index d7bc4c8..d506704 100644
  		this.sourceLabel = sourceLabel;
  		this.warnings = warnings;
  		this.error = null;
-@@ -516,22 +528,22 @@ export class ArchiveStore {
+@@ -516,22 +529,22 @@ export class ArchiveStore {
  			}
  
  			if (import.meta.env.DEV) {
@@ -1101,7 +1524,7 @@ index d7bc4c8..d506704 100644
  				return;
  			}
  
-@@ -552,18 +564,18 @@ export class ArchiveStore {
+@@ -552,18 +565,18 @@ export class ArchiveStore {
  
  	async loadLocalFile(
  		file: File,
@@ -1125,7 +1548,7 @@ index d7bc4c8..d506704 100644
  				this.lastOpfsSaveSucceeded = saved;
  				if (saved) this.hasOpfsSaved = true;
  			}
-@@ -578,6 +590,11 @@ export class ArchiveStore {
+@@ -578,6 +591,11 @@ export class ArchiveStore {
  		}
  	}
  
@@ -1137,7 +1560,7 @@ index d7bc4c8..d506704 100644
  	async restoreFromOpfs(): Promise<boolean> {
  		this.loading = true;
  		this.error = null;
-@@ -587,18 +604,11 @@ export class ArchiveStore {
+@@ -587,18 +605,11 @@ export class ArchiveStore {
  				this.hasOpfsSaved = false;
  				return false;
  			}
@@ -1462,4 +1885,87 @@ index 0000000..07e1f1f
 +    expect(result.extractedMedia.length).toBe(1);
 +    expect(result.bundle.media.some(m => m.mentions.includes('p_I1'))).toBe(true);
 +  });
++});
+diff --git a/apps/web/test/tree-whole.test.ts b/apps/web/test/tree-whole.test.ts
+new file mode 100644
+index 0000000..a461c03
+--- /dev/null
++++ b/apps/web/test/tree-whole.test.ts
+@@ -0,0 +1,77 @@
++import { describe, expect, test } from 'bun:test';
++import type { PrivateArchive, Relationship } from '@found/core/schema';
++import { createLocalViewerBundle } from '../src/lib/engine/local-view';
++import { computeTreeLayout } from '../src/lib/engine/tree-layout';
++import { searchArchive } from '../src/lib/engine/dataset-views';
++import { processBuffer } from '../src/lib/engine/parse.worker';
++
++function syntheticArchive(count=520) {
++    const relationships: Relationship[] = [];
++    const add = (fromId:number,toId:number,kind:Relationship['kind']='biological_parent') =>
++        relationships.push({id:'R'+relationships.length,fromId:'p'+fromId,toId:'p'+toId,kind,epistemic:'candidate'});
++    // 12 generations of ancestors, spouse, sibling, niece, child and cousin.
++    for (let i=1; i<=12; i++) add(i,i-1);
++    add(1,13); add(13,14); add(0,15); add(0,16,'spouse'); add(12,17); add(17,18);
++    // Branches to hundreds of additional people.
++    for (let i=19; i<count-8; i++) add(Math.floor((i-1)/3),i);
++    add(0,12); // deliberately invalid cycle: no infinite loops or duplicate whole-family cards
++    // A small unrelated family and six isolated records.
++    add(count-8,count-7);
++    const archive: PrivateArchive = {
++        kind:'private-archive',schemaVersion:1,archiveId:'fictional-large',title:'Fictional family',
++        probandId:'p0',generatedAt:'2026-01-01T00:00:00Z',
++        people:Array.from({length:count},(_,i)=>({id:'p'+i,displayName:'Synthetic Person '+i,
++            livingStatus:'unknown',epistemic:'candidate',researchStatus:'living',confidence:'unverified'})),
++        relationships,events:[],places:[],sources:[],media:[],stories:[]
++    };
++    return archive;
++}
++describe('all family and deeper fan', () => {
++    test('imports a ten-plus-generation GEDCOM and renders the selected fan depth', () => {
++        const lines=['0 HEAD','1 GEDC','2 VERS 5.5.1','1 CHAR UTF-8'];
++        for(let i=0;i<=12;i++){
++            lines.push('0 @I'+i+'@ INDI','1 NAME Fictional'+i+' /Tree/');
++            if (i<12) lines.push('1 FAMC @F'+i+'@');
++            if (i>0) lines.push('1 FAMS @F'+(i-1)+'@');
++        }
++        for(let i=0;i<12;i++) lines.push('0 @F'+i+'@ FAM','1 HUSB @I'+(i+1)+'@','1 CHIL @I'+i+'@');
++        lines.push('0 TRLR');
++        const buf=new TextEncoder().encode(lines.join('\n'));
++        const {bundle}=processBuffer({id:1,fileName:'fictional.ged',buffer:buf.buffer as ArrayBuffer,referenceYear:2026});
++        for(const depth of [7,8,10,12]){
++            const layout=computeTreeLayout(bundle,{perspective:'fan',rootPersonId:'p_I0',maxGenerationsUp:depth});
++            expect(layout.maxGenerationUp).toBe(depth);
++            expect(layout.nodes.some(n=>n.generation===depth)).toBe(true);
++            expect(layout.nodes.find(n=>n.generation===depth)?.fan?.slotCount).toBe(2**depth);
++            expect(layout.nodes.every(n=>n.fan && n.fan.endAngle>n.fan.startAngle)).toBe(true);
++        }
++    });
++    test('whole layout includes every person and all recorded links, without overlaps', () => {
++        const archive=syntheticArchive();
++        const bundle=createLocalViewerBundle(archive,2026);
++        for (const orientation of ['horizontal','vertical'] as const) {
++            const result=computeTreeLayout(bundle,{perspective:'whole',rootPersonId:'p0',orientation,maxGenerationsUp:1,maxGenerationsDown:1});
++            expect(result.nodes.length).toBe(520);
++            expect(result.edges.length).toBe(archive.relationships.length);
++            expect(new Set(result.nodes.map(n=>n.personId)).size).toBe(520);
++            expect(result.componentCount).toBe(8);
++            expect(result.repeatOccurrenceCount).toBe(0);
++            expect(result.nodes.some(n=>n.personId==='p14')).toBe(true);
++            expect(result.nodes.some(n=>n.personId==='p16')).toBe(true);
++            expect(result.occurrenceByPersonId.p519!.length).toBe(1);
++            expect(result.bounds.width>0 && result.bounds.height>0).toBe(true);
++            const overlap = result.nodes.some((a,i)=>result.nodes.slice(i+1).some(b=>
++                a.x < b.x+b.width && a.x+a.width>b.x && a.y<b.y+b.height && a.y+a.height>b.y));
++            expect(overlap).toBe(false);
++            expect(JSON.stringify(searchArchive(bundle,'Synthetic Person 519'))).toContain('Synthetic Person 519');
++        }
++    });
++    test('explicitly reports only actual radial precision limits on very deep trees', () => {
++        const archive=syntheticArchive(60);
++        archive.relationships=Array.from({length:55},(_,i)=>({id:'deep'+i,fromId:'p'+(i+1),toId:'p'+i,kind:'biological_parent',epistemic:'candidate'}));
++        const bundle=createLocalViewerBundle(archive,2026);
++        const result=computeTreeLayout(bundle,{perspective:'fan',rootPersonId:'p0',maxGenerationsUp:55});
++        expect(result.maxGenerationUp).toBe(48);
++        expect(result.layoutWarning).toContain('48');
++    });
 +});
