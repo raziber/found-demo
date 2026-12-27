@@ -1285,7 +1285,7 @@ index dace054..af6b888 100644
  	try {
  		const result = processBuffer(req);
 diff --git a/apps/web/src/lib/engine/tree-layout.ts b/apps/web/src/lib/engine/tree-layout.ts
-index c21407d..4473fe2 100644
+index c21407d..002788a 100644
 --- a/apps/web/src/lib/engine/tree-layout.ts
 +++ b/apps/web/src/lib/engine/tree-layout.ts
 @@ -1,12 +1,12 @@
@@ -1403,7 +1403,7 @@ index c21407d..4473fe2 100644
  	fromId: string,
  	toId: string
  ): RelationshipPathResult {
-@@ -790,12 +856,400 @@ function buildOccurrenceIndex(nodes: TreeDisplayNode[]): Record<string, string[]
+@@ -790,12 +856,499 @@ function buildOccurrenceIndex(nodes: TreeDisplayNode[]): Record<string, string[]
  	return map;
  }
  
@@ -1443,64 +1443,67 @@ index c21407d..4473fe2 100644
 +        }
 +        components.push(queue);
 +    }
-+    // Collapse spouses into a generation block, then rank parent->child blocks
-+    // topologically. This avoids the shortest-path generation jumps of the old layout.
-+    const blockOf = new Map<string,string>();
-+    const blockMembers = new Map<string,string[]>();
-+    for (const id of all) {
-+        if (blockOf.has(id)) continue;
-+        const members=[id]; blockOf.set(id,id);
-+        for(let i=0;i<members.length;i++) for(const n of adj.get(members[i]!)!) {
-+            if(n.delta!==0 || blockOf.has(n.id)) continue;
-+            blockOf.set(n.id,id); members.push(n.id);
++    // Generation is an equality constraint, not a shortest-path/topological distance.
++    // Biological siblings sharing a parent stay level even when another branch is
++    // missing generations. A spouse/parent can join an otherwise unrelated branch
++    // at its appropriate generation, but cannot drag a previously constrained row.
++    // Weighted union-find stores g(person)-g(component representative). A genuinely
++    // contradictory edge stays in the original relationship graph and routes as an
++    // explicit reference rather than changing the generations of an entire branch.
++    const parents=new Map(all.map(id=>[id,id]));
++    const sizes=new Map(all.map(id=>[id,1]));
++    const offsets=new Map(all.map(id=>[id,0]));
++    const find=(id:string):[string,number]=>{
++        const p=parents.get(id)!;
++        if(p===id)return [id,0];
++        const [r,d]=find(p),v=offsets.get(id)!+d;
++        parents.set(id,r);offsets.set(id,v);return [r,v];
++    };
++    const constrain=(a:string,b:string,delta:number)=>{
++        const [ra,ga]=find(a),[rb,gb]=find(b);
++        if(ra===rb)return gb-ga===delta;
++        const shift=delta+ga-gb; // g(rb)-g(ra)
++        if(sizes.get(ra)!>=sizes.get(rb)!){parents.set(rb,ra);offsets.set(rb,shift);sizes.set(ra,sizes.get(ra)!+sizes.get(rb)!);}
++        else {parents.set(ra,rb);offsets.set(ra,-shift);sizes.set(rb,sizes.get(ra)!+sizes.get(rb)!);}
++        return true;
++    };
++    const biological=relations.filter(r=>r.kind==='biological_parent');
++    // Prefer well-dated parent links and then links closest to the focal person.
++    // Poorly documented or contradictory links do not override established rows.
++    const distance=new Map<string,number>();
++    for(const members of components){
++        const queue=[members[0]!];distance.set(queue[0]!,0);
++        for(let i=0;i<queue.length;i++)for(const n of adj.get(queue[i]!)!)if(!distance.has(n.id)){distance.set(n.id,distance.get(queue[i]!)!+1);queue.push(n.id);}
++    }
++    const birthYear=(id:string)=>index.personMap.get(id)?.birth?.sortYear??index.personMap.get(id)?.birth?.earliestYear;
++    const datePenalty=(r:typeof relations[number])=>{
++        const a=birthYear(r.fromId),b=birthYear(r.toId);
++        return a!==undefined&&b!==undefined?(a<b?0:2):1;
++    };
++    const distanceOf=(r:typeof relations[number])=>Math.min(distance.get(r.fromId)!,distance.get(r.toId)!);
++    const grades:EpistemicGrade[]=['verified','documented','strongly_supported','likely','candidate','disputed'];
++    const ordered=(rs:typeof relations)=>[...rs].sort((a,b)=>grades.indexOf(a.epistemic)-grades.indexOf(b.epistemic)||datePenalty(a)-datePenalty(b)||distanceOf(a)-distanceOf(b)||a.fromId.localeCompare(b.fromId)||a.toId.localeCompare(b.toId));
++    // Sibling equality follows from their accepted biological parent constraints.
++    // Never pre-union siblings through a disputed edge: a false relationship
++    // must not displace the well-supported child/parent generations.
++    for(const r of ordered(biological))constrain(r.fromId,r.toId,-1);
++    for(const r of [...relations].filter(r=>SPOUSE_KINDS.has(r.kind)).sort((a,b)=>distanceOf(a)-distanceOf(b)||a.fromId.localeCompare(b.fromId)||a.toId.localeCompare(b.toId)))constrain(r.fromId,r.toId,0);
++    for(const r of ordered(relations.filter(r=>PARENT_KINDS.has(r.kind)&&r.kind!=='biological_parent')))constrain(r.fromId,r.toId,-1);
++    for(const ids of components){const origin=find(ids[0]!)[1];for(const id of ids)rank.set(id,find(id)[1]-origin);}
++    // Only spouses on the same established generation belong to the same
++    // horizontal placement block. Cross-generation unions remain traceable.
++    const blockOf=new Map<string,string>();
++    const blockMembers=new Map<string,string[]>();
++    for(const id of all){
++        if(blockOf.has(id))continue;
++        const members=[id];blockOf.set(id,id);
++        for(let i=0;i<members.length;i++)for(const n of adj.get(members[i]!)!){
++            if(n.delta!==0||rank.get(n.id)!==rank.get(id)!||blockOf.has(n.id))continue;
++            blockOf.set(n.id,id);members.push(n.id);
 +        }
-+        // Place people with multiple spouses centrally when possible.
-+        members.sort((a,b)=>adj.get(a)!.filter(n=>n.delta===0).length-adj.get(b)!.filter(n=>n.delta===0).length || a.localeCompare(b));
-+        const pivot=members.pop(); if(pivot) members.splice(Math.floor(members.length/2),0,pivot);
++        members.sort((a,b)=>adj.get(a)!.filter(n=>n.delta===0).length-adj.get(b)!.filter(n=>n.delta===0).length||a.localeCompare(b));
++        const pivot=members.pop();if(pivot)members.splice(Math.floor(members.length/2),0,pivot);
 +        blockMembers.set(id,members);
-+    }
-+    const incoming=new Map<string,Set<string>>(), outgoing=new Map<string,Set<string>>();
-+    for(const id of blockMembers.keys()){incoming.set(id,new Set());outgoing.set(id,new Set());}
-+    for(const r of relations) if(PARENT_KINDS.has(r.kind)){
-+        const a=blockOf.get(r.fromId)!, b=blockOf.get(r.toId)!;
-+        if(a!==b){incoming.get(b)!.add(a);outgoing.get(a)!.add(b);}
-+    }
-+    const remaining=new Set(blockMembers.keys()), blockRank=new Map<string,number>();
-+    const ready=[...remaining].filter(id=>incoming.get(id)!.size===0);
-+    // Bad records can create a cycle. Break it deterministically rather than looping or
-+    // dropping records; the exceptional link will use the outside routing channel.
-+    while(remaining.size){
-+        if(!ready.length) ready.push([...remaining].sort()[0]!);
-+        const id=ready.shift()!; if(!remaining.delete(id))continue;
-+        const parents=[...incoming.get(id)!].filter(p=>blockRank.has(p));
-+        blockRank.set(id,parents.length?Math.max(...parents.map(p=>blockRank.get(p)!))+1:0);
-+        for(const child of outgoing.get(id)!) if(remaining.has(child)&&[...incoming.get(child)!].every(p=>!remaining.has(p)))ready.push(child);
-+    }
-+    // Move unanchored ancestors toward their descendants while satisfying every
-+    // acyclic parent-before-child constraint. A parentless spouse block married
-+    // into a deep line must not remain stranded at the top generation.
-+    const order=[...blockRank.keys()];
-+    const forward=(a:string,b:string)=>blockRank.get(a)!<blockRank.get(b)!;
-+    const feasibleOut=new Map(order.map(a=>[a,[...outgoing.get(a)!].filter(b=>forward(a,b))]));
-+    const feasibleIn=new Map(order.map(b=>[b,[...incoming.get(b)!].filter(a=>forward(a,b))]));
-+    for(const a of [...order].reverse()){
-+        const children=feasibleOut.get(a)!;
-+        if(children.length) blockRank.set(a,Math.min(...children.map(b=>blockRank.get(b)!))-1);
-+    }
-+    // Local feasible coordinate descent minimizes total generation span;
-+    // move toward the more numerous incident edges, keeping ties stable.
-+    for(let pass=0;pass<4;pass++)for(const a of pass%2?[...order].reverse():order){
-+        const ins=feasibleIn.get(a)!,outs=feasibleOut.get(a)!;
-+        const lo=ins.length?Math.max(...ins.map(b=>blockRank.get(b)!))+1:blockRank.get(a)!;
-+        const hi=outs.length?Math.min(...outs.map(b=>blockRank.get(b)!))-1:blockRank.get(a)!;
-+        if(lo<=hi){
-+            if(ins.length>outs.length)blockRank.set(a,lo);
-+            else if(outs.length>ins.length)blockRank.set(a,hi);
-+        }
-+    }
-+    for(const ids of components){
-+        const offset=blockRank.get(blockOf.get(ids[0]!)!)!;
-+        for(const id of ids)rank.set(id,offset-blockRank.get(blockOf.get(id)!)!);
 +    }
 +    // A generous inter-generation band is reserved for marriage and sibling junctions.
 +    const generationPitch = nodeHeight + Math.max(levelGap, 150);
@@ -1525,48 +1528,144 @@ index c21407d..4473fe2 100644
 +            }
 +        };
 +        for(const row of layers.values())register(row);
-+        const familyKey=(b:string)=>{
-+            const parents=new Set<string>();
-+            for(const id of blockMembers.get(b)!)for(const n of adj.get(id)!)if(n.delta===1)parents.add(n.id);
-+            return [...parents].sort().join('|');
++        // Family blocks are contiguous even if a sibling's spouse also has
++        // parents in this archive. Union sibling blocks transitively within a row.
++        const rowGroups=(row:string[])=>{
++            const byParent=new Map<string,string[]>();
++            for(const b of row)for(const id of blockMembers.get(b)!)for(const n of adj.get(id)!)
++                if(n.delta===1&&rank.get(n.id)===rank.get(id)!+1){const bs=byParent.get(n.id)??[];if(!bs.includes(b))bs.push(b);byParent.set(n.id,bs);}
++            const graph=new Map(row.map(b=>[b,new Set<string>()]));
++            for(const bs of byParent.values())for(const b of bs.slice(1)){graph.get(bs[0]!)!.add(b);graph.get(b)!.add(bs[0]!);}
++            const seen=new Set<string>(),groups:string[][]=[];
++            for(const b of row){if(seen.has(b))continue;const group=[b];seen.add(b);for(let i=0;i<group.length;i++)for(const n of graph.get(group[i]!)!)if(!seen.has(n)){seen.add(n);group.push(n);}group.sort((a,b)=>row.indexOf(a)-row.indexOf(b));groups.push(group);}
++            return groups;
 +        };
-+        // Keep sibling groups together and order spouse blocks by the average position of
-+        // their parents/children; directional sweeps avoid rail-like crossing clusters.
-+        for(let pass=0;pass<8;pass++){
-+          for(const g of pass%2?[...keys].reverse():keys){
++        const groupMembers=(group:string[])=>group.flatMap(b=>blockMembers.get(b)!);
++        const validNeighbors=(id:string,delta?:number)=>adj.get(id)!.filter(n=>n.delta!==0&&(delta===undefined||n.delta===delta)&&rank.get(n.id)===rank.get(id)!+n.delta);
++        const avg=(xs:number[])=>xs.reduce((a,b)=>a+b,0)/xs.length;
++        for(let pass=0;pass<8;pass++)for(const g of pass%2?[...keys].reverse():keys){
 +            const row=layers.get(g)!;
-+            const groups=new Map<string,string[]>();
-+            for(const b of row){const key=familyKey(b)||'single:'+b;const list=groups.get(key)??[];list.push(b);groups.set(key,list);}
 +            const score=(bs:string[])=>{
-+                const ns=bs.flatMap(b=>blockMembers.get(b)!).flatMap(id=>adj.get(id)!.filter(n=>pass%2?n.delta===-1:n.delta===1).map(n=>positions.get(n.id)!));
-+                const fallback=bs.flatMap(b=>blockMembers.get(b)!).map(id=>positions.get(id)!);
-+                const vals=ns.length?ns:fallback;
-+                return vals.reduce((a,b)=>a+b,0)/vals.length;
++                const members=groupMembers(bs),ns=members.flatMap(id=>validNeighbors(id,pass%2?-1:1).map(n=>positions.get(n.id)!));
++                return avg(ns.length?ns:members.map(id=>positions.get(id)!));
 +            };
-+            const sorted=[...groups.values()].sort((a,b)=>score(a)-score(b));
-+            const birth=(b:string)=>Math.min(...blockMembers.get(b)!.map(id=>{const person=index.personMap.get(id);return person?.birth?.sortYear??person?.birth?.earliestYear??Number.MAX_SAFE_INTEGER;}));
++            const sorted=rowGroups(row).sort((a,b)=>score(a)-score(b));
++            const birth=(b:string)=>Math.min(...blockMembers.get(b)!.map(id=>birthYear(id)??Number.MAX_SAFE_INTEGER));
 +            const next=sorted.flatMap(bs=>bs.sort((a,b)=>score([a])-score([b])||birth(a)-birth(b)));
 +            layers.set(g,next);register(next);
-+          }
 +        }
-+        // Descendant subtrees become progressively wider. Space each upper-level
-+        // couple above the middle of its children, rather than compressing the
-+        // upper row into the middle and routing long rails across every branch.
++        // Build the same normal parent/child family intervals used by the router.
++        // Evaluate candidate row/group translations using total horizontal rail
++        // span and a lower-bound crossing count for two independent sibling rails.
++        type Family={parents:string[];children:string[]};
++        const groupsByBand=new Map<number,Family[]>();
++        const related=new Map<string,{parents:string[];children:string[]}[]>();
++        const familyByKey=new Map<string,Family>();
++        for(const id of ids){
++            const ps=[...new Set(validNeighbors(id,1).map(n=>n.id))].sort();
++            if(!ps.length)continue;
++            const k=ps.join('|')+'@'+rank.get(id)!;
++            let f=familyByKey.get(k);
++            if(!f){f={parents:ps,children:[]};familyByKey.set(k,f);const band=groupsByBand.get(rank.get(id)!)??[];band.push(f);groupsByBand.set(rank.get(id)!,band);}
++            f.children.push(id);
++        }
++        for(const f of familyByKey.values())for(const id of [...f.parents,...f.children]){const fs=related.get(id)??[];fs.push(f);related.set(id,fs);}
++        const extent=(f:Family)=>{
++            const ps=f.parents.map(id=>positions.get(id)!),cs=f.children.map(id=>positions.get(id)!);
++            const stem=(Math.min(...ps)+Math.max(...ps))/2,lo=Math.min(stem,...cs),hi=Math.max(stem,...cs);
++            return {stem,lo,hi,cs,length:hi-lo+Math.max(...ps)-Math.min(...ps)};
++        };
++        const inside=(x:number,l:number,h:number)=>l+.002<x&&x<h-.002;
++        const scoreBand=(g:number)=>{
++            const fs=(groupsByBand.get(g)??[]).map(extent).sort((a,b)=>a.lo-b.lo||a.hi-b.hi);
++            const ends:number[]=[],lanes:Array<typeof fs>=[];
++            let length=0;
++            for(const f of fs){let lane=ends.findIndex(end=>end+10/crossPitch<f.lo);if(lane<0){lane=ends.length;lanes.push([]);}ends[lane]=f.hi;lanes[lane]!.push(f);length+=f.length;}
++            const crossCost=(upper:typeof fs,lower:typeof fs)=>{
++                let c=0;for(const a of upper)for(const b of lower)c+=a.cs.filter(x=>inside(x,b.lo,b.hi)).length+Number(inside(b.stem,a.lo,a.hi));return c;
++            };
++            const order=lanes.map((_,i)=>i);
++            for(let pass=0;pass<6;pass++){
++                let moved=false;for(let j=0;j+1<order.length;j++){
++                    const a=order[j]!,b=order[j+1]!;
++                    if(crossCost(lanes[a]!,lanes[b]!)<crossCost(lanes[b]!,lanes[a]!)){order[j]=b;order[j+1]=a;moved=true;}
++                }if(!moved)break;
++            }
++            let crossings=0;
++            // The router separates coincident parent/child columns by short
++            // doglegs. Avoid rewarding a false zero-crossing coincident column.
++            for(let i=0;i<fs.length;i++)for(let j=0;j<i;j++){
++                const a=fs[i]!,b=fs[j]!;
++                crossings+=Number(Math.abs(a.stem-b.stem)<1.5/crossPitch)+a.cs.filter(x=>Math.abs(x-b.stem)<1.5/crossPitch).length+b.cs.filter(x=>Math.abs(x-a.stem)<1.5/crossPitch).length;
++            }
++            for(let i=0;i<order.length;i++)for(let j=0;j<i;j++)crossings+=crossCost(lanes[order[i]!]!,lanes[order[j]!]!);
++            return {length,crossings};
++        };
++        const scoreRow=(g:number)=>{const a=scoreBand(g),b=scoreBand(g-1);return {length:a.length+b.length,crossings:a.crossings+b.crossings};};
++        const improve=(before:{length:number;crossings:number},after:{length:number;crossings:number})=>after.crossings<=before.crossings&&after.length<=before.length+.0001&&(after.crossings<before.crossings||after.length<before.length-.0001);
++        const desired=(members:string[])=>{
++            const fs=[...new Set(members.flatMap(id=>related.get(id)??[]))];
++            const centers=fs.flatMap(f=>{
++                const hasChildren=f.children.some(id=>members.includes(id)),target=hasChildren?f.parents:f.children;
++                const ps=target.filter(id=>!members.includes(id)).map(id=>positions.get(id)!);
++                return ps.length?[(Math.min(...ps)+Math.max(...ps))/2]:[];
++            });
++            return centers.length?avg(centers):avg(members.map(id=>positions.get(id)!));
++        };
++        // Weighted isotonic compaction: find the closest non-overlapping row to
++        // its neighboring family centers. Move entire sibling families, retaining
++        // spouse positions and all row order/generation constraints.
++        const moveRow=(g:number)=>{
++            const gs=rowGroups(layers.get(g)!),old=new Map(gs.flatMap(groupMembers).map(id=>[id,positions.get(id)!]));
++            let base=0;
++            const items=gs.map(group=>{
++                const members=groupMembers(group),lo=Math.min(...members.map(id=>old.get(id)!)),hi=Math.max(...members.map(id=>old.get(id)!)),width=hi-lo;
++                const item={members,lo,width,base,target:desired(members)-width/2-base,weight:Math.max(1,members.length)};
++                base+=width+1.35;return item;
++            });
++            const pool:Array<{from:number;to:number;weight:number;value:number}>=[];
++            for(const [i,f] of items.entries()){
++                pool.push({from:i,to:i,weight:f.weight,value:f.target});
++                while(pool.length>1&&pool[pool.length-2]!.value>pool[pool.length-1]!.value){
++                    const b=pool.pop()!,a=pool.pop()!,w=a.weight+b.weight;
++                    pool.push({from:a.from,to:b.to,weight:w,value:(a.weight*a.value+b.weight*b.value)/w});
++                }
++            }
++            const before=scoreRow(g);
++            for(const p of pool)for(let i=p.from;i<=p.to;i++){
++                const f=items[i]!,left=f.base+p.value;
++                for(const id of f.members)positions.set(id,left+old.get(id)!-f.lo);
++            }
++            if(!improve(before,scoreRow(g)))for(const [id,x]of old)positions.set(id,x);
++        };
++        // Local family translation repairs a long rail when there is vacant space
++        // beside a whole cluster. Try center alignment, both feasible boundaries,
++        // and intermediate moves; only accept Pareto improvements in the score.
++        const moveGroups=(g:number,reverse:boolean)=>{
++            const gs=rowGroups(layers.get(g)!).map(groupMembers);
++            const order=gs.map((_,i)=>i);if(reverse)order.reverse();
++            for(const i of order){
++                const members=gs[i]!,xs=members.map(id=>positions.get(id)!),lo=Math.min(...xs),hi=Math.max(...xs);
++                const min=i?Math.max(...gs[i-1]!.map(id=>positions.get(id)!))+1.35-lo:-Infinity;
++                const max=i+1<gs.length?Math.min(...gs[i+1]!.map(id=>positions.get(id)!))-1.35-hi:Infinity;
++                if(min>max+.0001)continue;
++                const delta=desired(members)-(lo+hi)/2,clamp=(x:number)=>Math.max(min,Math.min(max,x));
++                const candidates=[clamp(delta),clamp(delta/2),min,max].filter(Number.isFinite);
++                let best=scoreRow(g),shift=0;
++                for(const dx of candidates){if(Math.abs(dx)<.001)continue;members.forEach((id,j)=>positions.set(id,xs[j]!+dx));const next=scoreRow(g);if(improve(best,next)){best=next;shift=dx;}}
++                members.forEach((id,j)=>positions.set(id,xs[j]!+shift));
++            }
++        };
++        // Begin with the previous bottom-up alignment but retain exact ranks.
++        // This is a good baseline for broad trees. A second bidirectional pass
++        // can move whole family groups into otherwise wasted nearby space.
 +        for(const g of [...keys].reverse()){
 +            const row=layers.get(g)!;
-+            const desired=row.map(b=>{
-+                const members=blockMembers.get(b)!;
-+                const childPositions=members.flatMap(id=>adj.get(id)!.filter(n=>n.delta===-1).map(n=>positions.get(n.id)!));
-+                const vals=childPositions.length?childPositions:members.map(id=>positions.get(id)!);
-+                return {b,members,center:vals.reduce((a,b)=>a+b,0)/vals.length};
-+            });
++            const request=row.map(b=>{const members=blockMembers.get(b)!,c=members.flatMap(id=>validNeighbors(id,-1).map(n=>positions.get(n.id)!));return {members,center:avg(c.length?c:members.map(id=>positions.get(id)!))};});
 +            let right=-Infinity;
-+            for(const f of desired){
-+                const first=Math.max(f.center-(f.members.length-1)/2,right+.35);
-+                f.members.forEach((id,i)=>positions.set(id,first+i));
-+                right=first+f.members.length;
-+            }
++            for(const f of request){const first=Math.max(f.center-(f.members.length-1)/2,right+.35);f.members.forEach((id,i)=>positions.set(id,first+i));right=first+f.members.length;}
 +        }
++        for(let pass=0;pass<5;pass++)for(const g of pass%2?[...keys].reverse():keys){moveRow(g);moveGroups(g,!!(pass%2));}
 +        const min=keys[keys.length-1]!, max=keys[0]!;
 +        const xs=[...positions.values()];
 +        const left=Math.min(...xs), right=Math.max(...xs);
@@ -1652,7 +1751,7 @@ index c21407d..4473fe2 100644
 +    }
 +    const usedSpouses=new Set<string>();
 +    const unionPort=(ids:string[], owner:string, row:Array<{parents:string[]}>)=>{
-+        const pairs=row.filter(f=>f.parents.includes(owner)&&f.parents.length>1);
++        const pairs=row.filter(f=>f.parents.includes(owner));
 +        const index=pairs.findIndex(f=>pair(f.parents)===pair(ids));
 +        const n=nodeIndex.get(owner)!;
 +        return center(n)+(index-(pairs.length-1)/2)*Math.min(14,n.width/Math.max(2,pairs.length+1));
@@ -1699,7 +1798,7 @@ index c21407d..4473fe2 100644
 +            const spouse=ps.length===2?spouseByPair.get(pair(f.parents)):undefined;
 +            let stemX:number,stemY:number;
 +            if(ps.length===1){
-+                stemX=center(ps[0]!);stemY=ps[0]!.y+ps[0]!.height;
++                stemX=unionPort(f.parents,ps[0]!.personId,band);stemY=ps[0]!.y+ps[0]!.height;
 +            }else{
 +                const l=ps[0]!,r=ps[ps.length-1]!;
 +                const adjacent=ps.length===2&&!!spouse&&!cards.some(n=>n.y===l.y&&n.x>l.x&&n.x<r.x);
@@ -1806,7 +1905,7 @@ index c21407d..4473fe2 100644
  	const nodeWidth = options.nodeWidth ?? 220;
  	const nodeHeight = options.nodeHeight ?? 76;
  	const levelGap = options.levelGap ?? (orientation === 'horizontal' ? 76 : 64);
-@@ -826,7 +1280,11 @@ export function computeTreeLayout(
+@@ -826,7 +1379,11 @@ export function computeTreeLayout(
  		};
  	}
  
@@ -1819,7 +1918,7 @@ index c21407d..4473fe2 100644
  	if (options.perspective === 'path') {
  		const targetId =
  			options.targetPersonId && index.personMap.has(options.targetPersonId)
-@@ -921,7 +1379,10 @@ export function computeTreeLayout(
+@@ -921,7 +1478,10 @@ export function computeTreeLayout(
  		const ringWidth = options.fanRingWidth ?? 78;
  		const sweep = options.fanSweepRadians ?? Math.PI * 2;
  		const startOffset = options.fanStartAngle ?? -Math.PI / 2;
@@ -1831,7 +1930,7 @@ index c21407d..4473fe2 100644
  
  		const nodes: TreeDisplayNode[] = [];
  		const edges: TreeDisplayEdge[] = [];
-@@ -961,15 +1422,19 @@ export function computeTreeLayout(
+@@ -961,15 +1521,19 @@ export function computeTreeLayout(
  		};
  		nodes.push(rootNode);
  
@@ -1854,7 +1953,7 @@ index c21407d..4473fe2 100644
  			const anglePerSlot = sweep / slotCount;
  			const innerRadius = centerRadius + (gen - 1) * ringWidth;
  			const outerRadius = innerRadius + ringWidth;
-@@ -1038,12 +1503,16 @@ export function computeTreeLayout(
+@@ -1038,12 +1602,16 @@ export function computeTreeLayout(
  				if (!isRepeat && !lineageStack.has(pLink.parentId)) {
  					const nextStack = new Set(lineageStack);
  					nextStack.add(pLink.parentId);
@@ -1873,7 +1972,7 @@ index c21407d..4473fe2 100644
  
  		return {
  			perspective: 'fan',
-@@ -1053,6 +1522,7 @@ export function computeTreeLayout(
+@@ -1053,6 +1621,7 @@ export function computeTreeLayout(
  			edges,
  			bounds: computeBounds(nodes),
  			maxGenerationUp: maxObservedGen,
@@ -2474,10 +2573,10 @@ index 0000000..c26b845
 +});
 diff --git a/apps/web/test/tree-whole.test.ts b/apps/web/test/tree-whole.test.ts
 new file mode 100644
-index 0000000..af4604e
+index 0000000..12060c2
 --- /dev/null
 +++ b/apps/web/test/tree-whole.test.ts
-@@ -0,0 +1,196 @@
+@@ -0,0 +1,256 @@
 +import { describe, expect, test } from 'bun:test';
 +import type { PrivateArchive, Relationship } from '@found/core/schema';
 +import { createLocalViewerBundle } from '../src/lib/engine/local-view';
@@ -2673,6 +2772,66 @@ index 0000000..af4604e
 +            }
 +        }
 +    }
++});
++
++test('siblings stay on the same generation despite a contradictory cross-generation marriage',()=>{
++    const a=syntheticArchive(9);a.relationships=[];
++    const link=(p:number,c:number,kind:Relationship['kind']='biological_parent')=>a.relationships.push({id:'rank'+a.relationships.length,fromId:'p'+p,toId:'p'+c,kind,epistemic:'candidate'});
++    link(0,1,'spouse');link(0,2);link(1,2);link(0,3);link(1,3);link(0,5);link(1,5);
++    link(5,6);link(6,4);link(2,4,'spouse'); // documented but conflicting rank
++    link(0,8,'spouse');link(0,7);link(8,7); // half sibling
++    const result=computeTreeLayout(createLocalViewerBundle(a,2026),{perspective:'whole',rootPersonId:'p2'});
++    const nodes=new Map(result.nodes.map(n=>[n.personId,n]));
++    expect(nodes.get('p2')!.generation).toBe(0);
++    for(const id of ['p3','p5','p7'])expect(nodes.get(id)!.y).toBe(nodes.get('p2')!.y);
++    for(const e of result.edges.filter(e=>e.kind==='biological_parent'))expect(nodes.get(e.fromPersonId)!.generation).toBe(nodes.get(e.toPersonId)!.generation+1);
++    expect(nodes.get('p1')!.generation).toBe(nodes.get('p0')!.generation);
++    expect(nodes.get('p8')!.generation).toBe(nodes.get('p0')!.generation);
++    const conflict=result.edges.find(e=>e.fromPersonId==='p2'&&e.toPersonId==='p4')!;
++    const refs=result.wholeReferences!.filter(r=>r.edgeIds.includes(conflict.id));
++    expect(refs).toHaveLength(2);
++    expect(new Set(refs.map(r=>r.targetPersonId))).toEqual(new Set(['p2','p4']));
++    expect(result.edges).toHaveLength(a.relationships.length);
++});
++
++test('move a four-sibling block toward its parents into adjacent vacant space without extra crossings',()=>{
++    // Fixed, fictional fixture: four rows, intermarriage between separate sibling
++    // blocks. Previously family p4/p6 to p9..p12 drifted 654px from its union.
++    const a=syntheticArchive(0);a.people=[];a.relationships=[];let state=2;
++    const rnd=(n:number)=>{state=(Math.imul(state,1664525)+1013904223)>>>0;return state%n;};
++    const person=()=>{const id='p'+a.people.length;a.people.push({id,displayName:'Fictional '+id,livingStatus:'unknown',epistemic:'candidate',researchStatus:'living',confidence:'unverified'});return id;};
++    const link=(p:string,c:string,kind:Relationship['kind']='biological_parent')=>a.relationships.push({id:'fixture'+a.relationships.length,fromId:p,toId:c,kind,epistemic:'candidate'});
++    const p=person(),q=person();link(p,q,'spouse');let families=[[p,q]];
++    for(let depth=0;depth<4;depth++){
++        const kids:string[]=[];
++        for(const [p,q] of families)for(let i=0,n=depth===0?4:1+rnd(4);i<n;i++){const c=person();kids.push(c);link(p!,c);link(q!,c);}
++        for(let j=kids.length-1;j>0;j--){const i=rnd(j+1);[kids[j],kids[i]]=[kids[i]!,kids[j]!];}
++        families=[];while(kids.length){const c=kids.pop()!;const d=kids.length&&rnd(3)===0?kids.pop()!:person();link(c,d,'spouse');families.push([c,d]);}
++    }
++    expect(a.people).toHaveLength(80);
++    const result=computeTreeLayout(createLocalViewerBundle(a,2026),{perspective:'whole',rootPersonId:'p0'});
++    const n=new Map(result.nodes.map(n=>[n.personId,n]));const x=(id:string)=>n.get(id)!.x+n.get(id)!.width/2;
++    const cx=['p9','p10','p11','p12'].map(x);
++    expect(Math.abs((x('p4')+x('p6'))/2-(Math.min(...cx)+Math.max(...cx))/2)).toBeLessThan(100);
++    const routes=result.wholeRoutes!;
++    const length=routes.reduce((sum,r)=>sum+r.points.slice(1).reduce((s,p,i)=>s+Math.abs(p[0]-r.points[i]![0])+Math.abs(p[1]-r.points[i]![1]),0),0);
++    const bridges=routes.reduce((s,r)=>s+(r.bridges?.length??0),0);
++    expect(length).toBeLessThan(51_000);expect(bridges).toBeLessThanOrEqual(35);
++    for(const e of result.edges)expect(n.get(e.fromPersonId)!.generation-n.get(e.toPersonId)!.generation).toBe(e.kind==='spouse'?0:1);
++    expect(result.wholeReferences).toHaveLength(0);
++});
++
++test('a disputed long ancestor link cannot flatten a documented child into their grandparent generation',()=>{
++    const a=syntheticArchive(5);a.relationships=[];
++    const l=(p:number,c:number,epistemic:Relationship['epistemic']='documented')=>a.relationships.push({id:'proof'+a.relationships.length,fromId:'p'+p,toId:'p'+c,kind:'biological_parent',epistemic});
++    l(0,1);l(1,2);l(1,3);l(2,4);l(0,4,'disputed');
++    const result=computeTreeLayout(createLocalViewerBundle(a,2026),{perspective:'whole',rootPersonId:'p2'});
++    const n=new Map(result.nodes.map(n=>[n.personId,n]));
++    expect(n.get('p0')!.generation).toBe(2);expect(n.get('p1')!.generation).toBe(1);
++    expect(n.get('p2')!.generation).toBe(0);expect(n.get('p3')!.generation).toBe(0);expect(n.get('p4')!.generation).toBe(-1);
++    const edge=result.edges.find(e=>e.fromPersonId==='p0'&&e.toPersonId==='p4')!;
++    expect(result.wholeReferences!.filter(r=>r.edgeIds.includes(edge.id))).toHaveLength(2);
++    expect(result.wholeReferences).toHaveLength(2);
 +});
 diff --git a/packages/core/src/gedcom.ts b/packages/core/src/gedcom.ts
 index 487ce31..c000956 100644
