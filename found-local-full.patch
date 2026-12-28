@@ -58,7 +58,7 @@ index 7ec0afe..bb676a4 100644
  		theme?: AtlasMapTheme;
  		projection?: AtlasMapProjection;
 diff --git a/apps/web/src/lib/components/PersonDossier.svelte b/apps/web/src/lib/components/PersonDossier.svelte
-index 8268a23..3026fcd 100644
+index 8268a23..c50263d 100644
 --- a/apps/web/src/lib/components/PersonDossier.svelte
 +++ b/apps/web/src/lib/components/PersonDossier.svelte
 @@ -306,13 +306,31 @@
@@ -103,7 +103,37 @@ index 8268a23..3026fcd 100644
  							{#if profile.deathPlace}
  								<button type="button" class="place-link" onclick={() => showPlace(profile.deathPlace)}>
  									{shortPlace(profile.deathPlace.canonicalName, 3)}
-@@ -817,6 +835,7 @@
+@@ -369,18 +387,25 @@
+ 		{#if profile.parents.length + profile.spouses.length + profile.children.length + profile.siblings.length > 0}
+ 			<section class="sec">
+ 				<h3 class="kicker sec-title">Family</h3>
+-				{#each [{ label: 'Parents', list: profile.parents }, { label: 'Spouses', list: profile.spouses }, { label: 'Children', list: profile.children }] as group (group.label)}
++				{#each [{ label: 'Parents', list: profile.parents }, { label: 'Partners & spouses', list: profile.spouses }, { label: 'Children', list: profile.children }] as group (group.label)}
+ 					{#if group.list.length > 0}
+ 						<div class="family-group">
+ 							<p class="family-label">{group.label} <span class="num">{group.list.length}</span></p>
+ 							{#each group.list as rel (rel.person.id)}
++                                {const union = $derived(group.label==='Partners & spouses'?profile.spouses.find(r=>r.person.id===rel.person.id):undefined)}
+ 								<PersonLine
+ 									person={rel.person}
+-									note={rel.kind === 'biological_parent' || rel.kind === 'spouse'
+-										? undefined
+-										: rel.kind.replace('_', ' ')}
++									note={union?.unionStatus ? ({married:'Married',divorced:'Divorced','divorce-filed':'Divorce filed',unmarried:'Unmarried',unknown:'Union status unknown'}[union.unionStatus]) : rel.kind === 'biological_parent' || rel.kind === 'spouse' ? undefined : rel.kind.replace('_', ' ')}
+ 									onpick={pickRelative}
+ 								/>
++                                {#if union && archiveStore.bundle?.kind==='local-view'}
++                                    <label class="num" style="display:block;margin:3px 0 9px 12px">Local status (session only)
++                                        <select aria-label="Local relationship status" value={union.unionStatus??'unknown'} onchange={e=>archiveStore.setLocalUnionStatus(union.relationshipId,e.currentTarget.value as import('@found/core/schema').UnionStatus)}>
++                                            <option value="unknown">Unknown</option><option value="married">Married</option><option value="divorced">Divorced</option><option value="divorce-filed">Divorce filed</option><option value="unmarried">Unmarried</option>
++                                        </select>
++                                    </label>
++                                {/if}
++
+ 							{/each}
+ 						</div>
+ 					{/if}
+@@ -817,6 +842,7 @@
  		margin-top: 2px;
  	}
  
@@ -194,7 +224,7 @@ index bcf37f7..dbb4b65 100644
  			</ul>
  		</section>
 diff --git a/apps/web/src/lib/components/views/TreeView.svelte b/apps/web/src/lib/components/views/TreeView.svelte
-index 5eb9db6..530bfd0 100644
+index 5eb9db6..8697c03 100644
 --- a/apps/web/src/lib/components/views/TreeView.svelte
 +++ b/apps/web/src/lib/components/views/TreeView.svelte
 @@ -7,6 +7,7 @@
@@ -239,6 +269,15 @@ index 5eb9db6..530bfd0 100644
  				(node.side === 'ancestor' || node.side === 'root') &&
  				node.parentOccurrenceIds.length === 0 &&
  				!node.isRepeatOccurrence &&
+@@ -181,7 +184,7 @@
+ 				gen: genLabel(person.generation),
+ 				tier: tierFor(person.id),
+ 				conf: confFor(person),
+-				step: step ? STEP_WORD[step.direction] : '',
++				step: step ? (step.direction==='spouse' ? ((bundle.relationships.find(r=>['spouse','partner'].includes(r.kind)&&[r.fromId,r.toId].includes(step.fromPersonId)&&[r.fromId,r.toId].includes(step.toPersonId))?.unionStatus??'spouse').replaceAll('-',' ')) : STEP_WORD[step.direction]) : '',
+ 				stepGrade: stepWithheld ? undefined : step?.epistemic,
+ 				stepWithheld,
+ 				beyond: atEdge ? ancestorCount(person.id) : 0
 @@ -198,7 +201,7 @@
  	function elbow(a: TreeDisplayNode, b: TreeDisplayNode, edge: TreeDisplayEdge): string {
  		const spouse = edge.kind === 'spouse' || edge.kind === 'partner';
@@ -248,16 +287,21 @@ index 5eb9db6..530bfd0 100644
  		if (alongX) {
  			const [l, r] = a.x <= b.x ? [a, b] : [b, a];
  			const sx = l.x + l.width;
-@@ -225,15 +228,21 @@
+@@ -223,17 +226,27 @@
+ 		return `M${sx} ${sy}V${my - rad}Q${sx} ${my} ${sx + dir * rad} ${my}H${ex - dir * rad}Q${ex} ${my} ${ex} ${my + rad}V${ey}`;
+ 	}
  
++    const unionStatuses = $derived(new Map(bundle.relationships.filter(r=>r.unionStatus&&['spouse','partner'].includes(r.kind)).map(r=>[[r.fromId,r.toId].sort().join('|'),r.unionStatus!])));
++    const unionStatusFor=(a:string,b:string)=>unionStatuses.get([a,b].sort().join('|'));
  	const edges = $derived.by(() => {
  		if (isFan) return [];
 -		const out: Array<{ id: string; d: string; epistemic: string; spouse: boolean }> = [];
 +		if (isWhole && layout.wholeRoutes) return layout.wholeRoutes.map(r=>({
 +            id:r.id, d:routeSvgPath(r,zoomTier==='galaxy'?.25:zoomTier==='compact'?.55:1),
-+            epistemic:r.epistemic, kind:r.kind, spouse:r.spouse, edgeIds:r.edgeIds
++            epistemic:r.epistemic, kind:r.kind, spouse:r.spouse, edgeIds:r.edgeIds,
++            status:r.spouse?layout.edges.filter(e=>r.edgeIds.includes(e.id)&&['spouse','partner'].includes(e.kind)).map(e=>unionStatusFor(e.fromPersonId,e.toPersonId)).find(Boolean):undefined
 +        }));
-+        const out: Array<{ id: string; d: string; epistemic: string; spouse: boolean; kind: string; edgeIds: string[] }> = [];
++        const out: Array<{ id: string; d: string; epistemic: string; spouse: boolean; kind: string; edgeIds: string[]; status?: import("@found/core/schema").UnionStatus }> = [];
  		for (const edge of layout.edges) {
  			const a = nodeByOcc.get(edge.fromOccurrenceId);
  			const b = nodeByOcc.get(edge.toOccurrenceId);
@@ -268,10 +312,11 @@ index 5eb9db6..530bfd0 100644
  				d: elbow(a, b, edge),
  				epistemic: edge.epistemic,
 +				kind: edge.kind,
++                status:unionStatusFor(edge.fromPersonId,edge.toPersonId),
  				spouse: edge.kind === 'spouse' || edge.kind === 'partner'
  			});
  		}
-@@ -254,7 +263,7 @@
+@@ -254,7 +267,7 @@
  			else adjacency.set(from, [{ to, edgeId }]);
  		};
  		for (const edge of layout.edges) {
@@ -280,7 +325,7 @@ index 5eb9db6..530bfd0 100644
  			link(edge.fromOccurrenceId, edge.toOccurrenceId, edge.id);
  			link(edge.toOccurrenceId, edge.fromOccurrenceId, edge.id);
  		}
-@@ -448,7 +457,7 @@
+@@ -448,7 +461,7 @@
  	});
  
  	const axis = $derived.by(() => {
@@ -289,7 +334,7 @@ index 5eb9db6..530bfd0 100644
  		const levels = new Map<number, { pos: number; gens: Map<number, number>; years: number[] }>();
  		for (const n of layout.nodes) {
  			if (n.side === 'spouse') continue;
-@@ -547,8 +556,8 @@
+@@ -547,8 +560,8 @@
  	// --- Camera ---
  
  	const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -300,7 +345,7 @@ index 5eb9db6..530bfd0 100644
  	let animFrame = 0;
  	/** False until the reader pans or zooms; then the camera is theirs. */
  	let userMoved = false;
-@@ -617,6 +626,7 @@
+@@ -617,6 +630,7 @@
  	function homeCamera(): Cam {
  		const fit = fitCamera();
  		const root = rootNode;
@@ -308,7 +353,7 @@ index 5eb9db6..530bfd0 100644
  		if (!root || isFan || isPath || layout.nodes.length <= 3 || fit.k >= 0.45) {
  			return isFan ? fit : { ...fit, k: Math.min(fit.k, 1), ...recentre(fit, Math.min(fit.k, 1)) };
  		}
-@@ -706,7 +716,8 @@
+@@ -706,7 +720,8 @@
  
  	function centreOn(node: TreeDisplayNode, minK: number) {
  		userMoved = true;
@@ -318,7 +363,7 @@ index 5eb9db6..530bfd0 100644
  		const cx = isFan ? node.x : node.x + node.width / 2;
  		const cy = isFan ? node.y : node.y + node.height / 2;
  		const availW = stageW - leftInset;
-@@ -833,6 +844,7 @@
+@@ -833,6 +848,7 @@
  
  	function viewAs(personId: string) {
  		picker = null;
@@ -326,7 +371,7 @@ index 5eb9db6..530bfd0 100644
  		archiveStore.setPerspectiveRoot(personId);
  	}
  
-@@ -1052,7 +1064,7 @@
+@@ -1052,7 +1068,7 @@
  		</div>
  
  		<div class="perspective">
@@ -335,7 +380,7 @@ index 5eb9db6..530bfd0 100644
  			<div class="pop-anchor">
  				<button
  					type="button"
-@@ -1062,23 +1074,23 @@
+@@ -1062,23 +1078,23 @@
  					onclick={() => (picker = picker === 'root' ? null : 'root')}
  				>
  					<Icon name="target" size={14} />
@@ -363,7 +408,7 @@ index 5eb9db6..530bfd0 100644
  				<button type="button" class="icon-btn icon-btn--line" title="Back to the home person" aria-label="Back to the home person" onclick={() => viewAs(bundle.probandId)}>
  					<Icon name="home" size={15} />
  				</button>
-@@ -1100,11 +1112,11 @@
+@@ -1100,11 +1116,11 @@
  				<span class="sr-only">Generations shown</span>
  				<select
  					class="select depth-select"
@@ -378,7 +423,7 @@ index 5eb9db6..530bfd0 100644
  					{#each depthOptions as option (option)}
  						<option value={String(option)}>
  							{option === deepest ? `All ${option} generations` : `${option} generations back`}
-@@ -1124,8 +1136,11 @@
+@@ -1124,8 +1140,11 @@
  		</div>
  
  		<div class="stats num" aria-live="polite">
@@ -392,12 +437,12 @@ index 5eb9db6..530bfd0 100644
  				<span>+{layout.maxGenerationUp}{#if layout.maxGenerationDown > 0}/−{layout.maxGenerationDown}{/if} gen</span>
  			{/if}
  			{#if axisHasSlots && completeTo.full > 0}
-@@ -1140,6 +1155,12 @@
+@@ -1140,6 +1159,12 @@
  		</div>
  	</div>
  
 +    {#if isWhole}
-+        <p class="tree-hint">Everyone recorded, including cousins, partners and separate family groups. Drag to pan, scroll to zoom, or use Find any person.</p>
++        <p class="tree-hint">Everyone recorded. Solid union = married; dash-dot = divorced; dashed = unmarried/unknown. Drag to pan, scroll to zoom, or find any person.</p>
 +    {/if}
 +    {#if layout.layoutWarning}
 +        <p class="num" role="status" style="padding: 5px 12px">{layout.layoutWarning}</p>
@@ -405,15 +450,34 @@ index 5eb9db6..530bfd0 100644
  	<!-- Stage -->
  	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
  	<div
-@@ -1323,11 +1344,24 @@
+@@ -1176,7 +1201,7 @@
+ 						{:else}
+ 							<p class="weak-title serif">
+ 								{#if weakest.direction === 'spouse'}
+-									{cleanName(weakest.from.displayName)} <span class="weak-rel">married</span>
++									{cleanName(weakest.from.displayName)} <span class="weak-rel">{unionStatusFor(weakest.from.id,weakest.to.id)?.replaceAll('-',' ')??'union'}</span>
+ 									{cleanName(weakest.to.displayName)}
+ 								{:else}
+ 									{cleanName(weakest.elder.displayName)} <span class="weak-rel">as parent of</span>
+@@ -1221,7 +1246,7 @@
+ 									data-weakest={weak ? '' : undefined}
+ 								>
+ 									<Icon name={v.step === 'child' ? 'arrow-down' : v.step === 'spouse' ? 'swap' : 'arrow-up'} size={12} />
+-									<span class="kicker">{v.step === 'spouse' ? 'married' : `${v.step} of the above`}</span>
++									<span class="kicker">{['spouse','married','divorced','divorce filed','unmarried','unknown'].includes(v.step) ? v.step==='spouse'?'Spouse':v.step : `${v.step} of the above`}</span>
+ 									{#if v.stepGrade}
+ 										<span class="step-grade">{GRADE_LABEL[v.stepGrade]}</span>
+ 									{:else if v.stepWithheld}
+@@ -1323,11 +1348,24 @@
  				{:else}
  					{#each edges as edge (edge.id)}
  						<path
 -							class={['edge', edge.spouse && 'spouse', (isPath || lineage.edgeIds.has(edge.id)) && 'lineage']}
-+							class={['edge', edge.kind, (isPath || edge.edgeIds.some(id=>lineage.edgeIds.has(id))) && 'lineage']}
++							class={['edge', edge.kind, edge.status && 'union-'+edge.status, (isPath || edge.edgeIds.some(id=>lineage.edgeIds.has(id))) && 'lineage']}
  							data-e={edge.epistemic}
  							d={edge.d}
- 						/>
+-						/>
++						><title>{edge.status?edge.status.replaceAll('-',' '):edge.kind}</title></path>
  					{/each}
 +                    {#if isWhole && layout.wholeReferences}
 +                        {#each layout.wholeReferences as reference (reference.id)}
@@ -431,7 +495,16 @@ index 5eb9db6..530bfd0 100644
  				{/if}
  			</g>
  		</svg>
-@@ -1537,7 +1571,7 @@
+@@ -1370,7 +1408,7 @@
+ 						{#if v.step}<span class="n-step kicker">{v.step}</span>{/if}
+ 						<span class="n-top">
+ 							{#if v.tier}<span class="n-mark"><TierMark tier={v.tier} size={10} /></span>{/if}
+-							<span class="n-name">{v.name}</span>
++							<span class="n-name" style:--name-length={Math.max(1,v.name.length)}>{v.name}</span>
+ 							<span class="n-gen num">{v.gen}</span>
+ 						</span>
+ 						<span class="n-sub num">{v.sub}</span>
+@@ -1537,7 +1575,7 @@
  				<button type="button" class="icon-btn" aria-label="Zoom out" onclick={() => zoomStep(1 / 1.4)}><Icon name="minus" size={15} /></button>
  				<span class="zoom-sep"></span>
  				<button type="button" class="icon-btn" title="Fit everything" aria-label="Fit the whole tree" onclick={() => { userMoved = true; moveTo(fitCamera()); }}><Icon name="fit" size={15} /></button>
@@ -440,7 +513,7 @@ index 5eb9db6..530bfd0 100644
  			</div>
  			{#if layout.nodes.length > 3 && clipped}
  				<!-- svelte-ignore a11y_no_static_element_interactions -->
-@@ -1776,7 +1810,15 @@
+@@ -1776,7 +1814,15 @@
  		white-space: nowrap;
  	}
  
@@ -457,7 +530,7 @@ index 5eb9db6..530bfd0 100644
  	.stage {
  		position: relative;
  		flex: 1;
-@@ -1832,8 +1874,16 @@
+@@ -1832,8 +1878,21 @@
  		stroke-dasharray: 1.5 3;
  	}
  	.edge.spouse {
@@ -466,6 +539,11 @@ index 5eb9db6..530bfd0 100644
 +		stroke-dasharray: none;
 +        stroke-width: 1.6;
 +	}
++    /* Distinct union status does not change links from the couple to their children. */
++    .edge.edge.union-married { stroke-dasharray:none; }
++    .edge.edge.union-divorced { stroke-dasharray: 8 3 2 3; stroke: var(--accent); }
++    .edge.edge.union-divorce-filed { stroke-dasharray: 3 3 8 3; }
++    .edge.edge.union-unknown, .edge.edge.union-unmarried { stroke-dasharray: 4 4; }
 +    .edge.partner { stroke-dasharray: 5 3; stroke-width: 1.5; }
 +    .edge.adoptive_parent { stroke-dasharray: 7 2 1 2; }
 +    .edge.step_parent { stroke-dasharray: 2 3; }
@@ -476,8 +554,141 @@ index 5eb9db6..530bfd0 100644
  	.edge.lineage {
  		stroke: var(--accent);
  		stroke-width: 1.5;
+@@ -2142,71 +2201,61 @@
+ 		box-shadow: inset calc(1.5px / var(--k)) 0 0 var(--accent-quiet);
+ 	}
+ 
+-	/* Semantic zoom · galaxy: every person is a block of ink; only the
+-	   marquee tier and the focal person keep their names. */
+-	.world[data-zoom='galaxy'] .node {
+-		padding: 0;
+-		border: 0;
+-		border-radius: calc(1.5px / var(--k));
+-		background: var(--conf-3);
+-		background-image: none;
+-	}
+-	.world[data-zoom='galaxy'] .node > :not(.n-landmark) {
+-		display: none;
+-	}
++    /* At distant zoom, use compact names inside every card, not blank blocks.
++       At truly tiny scales the text becomes physically tiny rather than disappearing. */
++    .world[data-zoom='galaxy'] .node {
++        padding: 2px 4px;
++        border: 1px solid var(--line-strong);
++        border-radius: 4px;
++        justify-content: center;
++        background: var(--surface);
++        background-image: none;
++    }
++    .world[data-zoom='galaxy'] .node > :not(.n-top) { display:none; }
++    .world[data-zoom='galaxy'] .n-top { display:flex; align-items:center; justify-content:center; width:100%; }
++    .world[data-zoom='galaxy'] .n-top > :not(.n-name) { display:none; }
++    .world[data-zoom='galaxy'] .n-name,
++    .world[data-zoom='galaxy'] .node[data-tier='1'] .n-name {
++        display:block;
++        font-family:var(--font-sans);
++        font-size:min(clamp(16px, calc(8px / var(--k)), 24px), calc(500px / var(--name-length)));
++        text-align:center;
++        white-space:normal;
++        overflow-wrap:anywhere;
++        text-overflow:clip;
++        line-height:1.22;
++        max-height:100%;
++        color:var(--ink);
++    }
++
+ 	.world[data-zoom='galaxy'] .node[data-bars='5'] {
+-		background: var(--conf-5);
++		background: var(--surface);
+ 	}
+ 	.world[data-zoom='galaxy'] .node[data-bars='4'] {
+-		background: var(--conf-4);
++		background: var(--surface);
+ 	}
+ 	.world[data-zoom='galaxy'] .node[data-bars='3'] {
+-		background: var(--conf-3);
++		background: var(--surface);
+ 	}
+ 	.world[data-zoom='galaxy'] .node[data-bars='2'] {
+-		background: var(--conf-2);
++		background: var(--surface);
+ 	}
+ 	.world[data-zoom='galaxy'] .node[data-bars='1'] {
+-		background: var(--conf-1);
++		background: var(--surface);
+ 		box-shadow: inset 0 0 0 calc(1px / var(--k)) var(--line-strong);
+ 	}
+ 	.world[data-zoom='galaxy'] .node[data-tier='2'] {
+ 		box-shadow: inset 0 0 0 calc(1.5px / var(--k)) var(--accent);
+ 	}
+ 	.world[data-zoom='galaxy'] .node[data-tier='1'] {
+-		background: var(--accent);
++		background: var(--surface);
+ 		box-shadow: 0 0 0 calc(2px / var(--k)) var(--accent-soft);
+ 	}
+ 	.world[data-zoom='galaxy'] .node.root {
+-		background: var(--ink);
++		background: var(--surface);
+ 		box-shadow: 0 0 0 calc(2.5px / var(--k)) var(--paper), 0 0 0 calc(3.5px / var(--k)) var(--ink);
+ 	}
+-	.world[data-zoom='galaxy'] .n-landmark {
+-		display: block;
+-		position: absolute;
+-		left: 0;
+-		bottom: calc(100% + 4px / var(--k));
+-		transform: scale(calc(1 / var(--k)));
+-		transform-origin: left bottom;
+-		padding: 1px 0;
+-		font-family: var(--font-serif);
+-		font-size: 13px;
+-		font-weight: 500;
+-		line-height: 1.1;
+-		white-space: nowrap;
+-		color: var(--accent);
+-		pointer-events: none;
+-		text-shadow:
+-			0 0 3px var(--paper),
+-			0 0 3px var(--paper),
+-			0 0 6px var(--paper);
+-	}
+-	.world[data-zoom='galaxy'] .node.root .n-landmark {
+-		font-family: var(--font-sans);
+-		font-size: 11px;
+-		font-weight: 600;
+-		color: var(--ink);
+-	}
++	.world[data-zoom='galaxy'] .n-landmark {display:none;}
+ 
+ 	/* --- Fan chart --- */
+ 	.fan-ring {
+@@ -2847,20 +2896,20 @@
+ 	.legend-ramp i {
+ 		width: 14px;
+ 		height: 9px;
+-		background: var(--conf-3);
++		background: var(--surface);
+ 	}
+ 	.legend-ramp i[data-bars='1'] {
+-		background: var(--conf-1);
++		background: var(--surface);
+ 		box-shadow: inset 0 0 0 1px var(--line-strong);
+ 	}
+ 	.legend-ramp i[data-bars='2'] {
+-		background: var(--conf-2);
++		background: var(--surface);
+ 	}
+ 	.legend-ramp i[data-bars='4'] {
+-		background: var(--conf-4);
++		background: var(--surface);
+ 	}
+ 	.legend-ramp i[data-bars='5'] {
+-		background: var(--conf-5);
++		background: var(--surface);
+ 	}
+ 	.legend-note {
+ 		font-size: 11px;
 diff --git a/apps/web/src/lib/engine/dataset-views.ts b/apps/web/src/lib/engine/dataset-views.ts
-index cd1f96e..5422afd 100644
+index cd1f96e..53a5542 100644
 --- a/apps/web/src/lib/engine/dataset-views.ts
 +++ b/apps/web/src/lib/engine/dataset-views.ts
 @@ -1,3 +1,4 @@
@@ -493,6 +704,15 @@ index cd1f96e..5422afd 100644
  	PublicEvent,
  	PublicMediaItem,
  	PublicPerson,
+@@ -174,7 +174,7 @@ export interface PersonProfile {
+ 	deathPlace?: Place;
+ 	burialPlace?: Place;
+ 	parents: Array<{ person: PublicPerson; kind: string; epistemic: EpistemicGrade }>;
+-	spouses: Array<{ person: PublicPerson; kind: string; epistemic: EpistemicGrade }>;
++	spouses: Array<{ person: PublicPerson; kind: string; epistemic: EpistemicGrade; relationshipId: string; unionStatus?: import('@found/core/schema').UnionStatus }>;
+ 	children: Array<{ person: PublicPerson; kind: string; epistemic: EpistemicGrade }>;
+ 	siblings: PublicPerson[];
+ 	events: TimelineItem[];
 @@ -287,7 +287,7 @@ function isEuropeanCountry(country: string): boolean {
  	].some((k) => c.includes(k));
  }
@@ -574,6 +794,19 @@ index cd1f96e..5422afd 100644
  	const { peopleById, placesById, sourcesById } = indexBundle(bundle);
  	const person = peopleById.get(personId);
  	if (!person) return null;
+@@ -914,10 +914,10 @@ export function getPersonProfile(bundle: PublishedBundle, personId: string): Per
+ 		} else if (rel.kind === 'spouse' || rel.kind === 'partner') {
+ 			if (rel.fromId === personId) {
+ 				const s = peopleById.get(rel.toId);
+-				if (s) spouses.push({ person: s, kind: rel.kind, epistemic: rel.epistemic });
++				if (s) spouses.push({ person: s, kind: rel.kind, epistemic: rel.epistemic, relationshipId: rel.id, unionStatus: rel.unionStatus });
+ 			} else if (rel.toId === personId) {
+ 				const s = peopleById.get(rel.fromId);
+-				if (s) spouses.push({ person: s, kind: rel.kind, epistemic: rel.epistemic });
++				if (s) spouses.push({ person: s, kind: rel.kind, epistemic: rel.epistemic, relationshipId: rel.id, unionStatus: rel.unionStatus });
+ 			}
+ 		}
+ 	}
 @@ -976,7 +976,7 @@ export function getPersonProfile(bundle: PublishedBundle, personId: string): Per
  	};
  }
@@ -1285,7 +1518,7 @@ index dace054..af6b888 100644
  	try {
  		const result = processBuffer(req);
 diff --git a/apps/web/src/lib/engine/tree-layout.ts b/apps/web/src/lib/engine/tree-layout.ts
-index c21407d..002788a 100644
+index c21407d..b98bfde 100644
 --- a/apps/web/src/lib/engine/tree-layout.ts
 +++ b/apps/web/src/lib/engine/tree-layout.ts
 @@ -1,12 +1,12 @@
@@ -1403,7 +1636,21 @@ index c21407d..002788a 100644
  	fromId: string,
  	toId: string
  ): RelationshipPathResult {
-@@ -790,12 +856,499 @@ function buildOccurrenceIndex(nodes: TreeDisplayNode[]): Record<string, string[]
+@@ -600,6 +666,13 @@ export function findRelationshipPath(
+ 		}
+ 	}
+ 
++    const nonCurrentUnion=steps.find(s=>s.direction==='spouse'&&bundle.relationships.some(r=>['spouse','partner'].includes(r.kind)&&[r.fromId,r.toId].includes(s.fromPersonId)&&[r.fromId,r.toId].includes(s.toPersonId)&&r.unionStatus&&r.unionStatus!=='married'));
++    if(nonCurrentUnion){
++        const status=bundle.relationships.find(r=>['spouse','partner'].includes(r.kind)&&[r.fromId,r.toId].includes(nonCurrentUnion.fromPersonId)&&[r.fromId,r.toId].includes(nonCurrentUnion.toPersonId))?.unionStatus;
++        const label=status==='divorced'?'Former spouse':status==='divorce-filed'?'Divorce filed':status==='unmarried'?'Unmarried partner':'Union status unknown';
++        return {fromPersonId:fromId,toPersonId:toId,found:true,label:steps.length===1?label:'Recorded connection via '+label.toLowerCase(),personIds,steps};
++    }
++
+ 	// Case 2: direct spouse / partner
+ 	if (steps.length === 1 && steps[0]?.direction === 'spouse') {
+ 		return {
+@@ -790,12 +863,625 @@ function buildOccurrenceIndex(nodes: TreeDisplayNode[]): Record<string, string[]
  	return map;
  }
  
@@ -1413,8 +1660,10 @@ index c21407d..002788a 100644
 + */
 +function wholeFamilyLayout(
 +    bundle: ViewerBundle, index: GraphIndex, root: string, orientation: TreeOrientation,
-+    nodeWidth: number, nodeHeight: number, levelGap: number, siblingGap: number
++    nodeWidth: number, nodeHeight: number, levelGap: number, siblingGap: number, compact=true
 +): TreeLayoutResult {
++    const originalWidth=nodeWidth, originalHeight=nodeHeight;
++    let compactApplied=false;
 +    if (orientation==='horizontal') [nodeWidth,nodeHeight]=[nodeHeight,nodeWidth];
 +    type Neighbor = { id: string; delta: number };
 +    const all = [...index.personMap.keys()].sort();
@@ -1666,6 +1915,104 @@ index c21407d..002788a 100644
 +            for(const f of request){const first=Math.max(f.center-(f.members.length-1)/2,right+.35);f.members.forEach((id,i)=>positions.set(id,first+i));right=first+f.members.length;}
 +        }
 +        for(let pass=0;pass<5;pass++)for(const g of pass%2?[...keys].reverse():keys){moveRow(g);moveGroups(g,!!(pass%2));}
++        // First remove globally empty columns. No card or junction order can
++        // change when a completely empty vertical interval is contracted.
++        // The minimum clearance preserves the normal inter-card spacing even
++        // when the cut passes through the blank part of a large sibling group.
++        if(compact){
++            const xs=[...new Set(positions.values())].sort((a,b)=>a-b);
++            const cuts=xs.slice(1).map((x,i)=>({right:x,gap:x-xs[i]!})).filter(x=>x.gap>1.35+.001);
++            for(const {right,gap} of cuts.reverse()){
++                for(const [id,x] of positions)if(x>=right-.0001)positions.set(id,x-(gap-1.35));
++                compactApplied=true;
++            }
++        }
++        // Close a coherent vertical separator through every generation at once.
++        // A cut partitions whole sibling/spouse groups, never individual cards.
++        // The tightest clearance on any affected row bounds the rigid move.
++        if(compact){
++            const groups=keys.map(g=>rowGroups(layers.get(g)!).map(groupMembers));
++            const totalScore=()=>keys.reduce((acc,g)=>{const q=scoreBand(g);return {length:acc.length+q.length,crossings:acc.crossings+q.crossings};},{length:0,crossings:0});
++            const span=()=>Math.max(...positions.values())-Math.min(...positions.values());
++            for(let attempt=0;attempt<3;attempt++){
++                const cuts=[...new Set(groups.flatMap(row=>row.map(m=>avg(m.map(id=>positions.get(id)!)))))].sort((a,b)=>a-b);
++                const candidates=cuts.slice(1).map((x,i)=>({cut:(x+cuts[i]!)/2,gap:x-cuts[i]!})).sort((a,b)=>b.gap-a.gap).slice(0,24);
++                let changed=false;
++                for(const {cut} of candidates){
++                    let slack=Infinity;
++                    const move:string[]=[];
++                    for(const row of groups){
++                        const right=row.filter(m=>avg(m.map(id=>positions.get(id)!))>cut),left=row.filter(m=>!right.includes(m));
++                        move.push(...right.flat());
++                        if(right.length&&left.length){
++                            const lo=Math.min(...right.flat().map(id=>positions.get(id)!)),hi=Math.max(...left.flat().map(id=>positions.get(id)!));
++                            slack=Math.min(slack,lo-hi-1.35);
++                        }
++                    }
++                    if(move.length===0||move.length===positions.size)continue;
++                    // If the cut never meets two groups in one row, bridge across
++                    // the actual global empty space without reversing any card order.
++                    if(!Number.isFinite(slack)){
++                        const moving=new Set(move);
++                        slack=Math.min(...move.map(id=>positions.get(id)!))-Math.max(...[...positions].filter(([id])=>!moving.has(id)).map(([,x])=>x))-1.35;
++                    }
++                    if(slack<.15)continue;
++                    const before=totalScore(),widthBefore=span(),old=move.map(id=>positions.get(id)!);
++                    move.forEach((id,i)=>positions.set(id,old[i]!-slack));
++                    const after=totalScore();
++                    if(after.crossings<=before.crossings&&after.length<=before.length+.0001&&span()<widthBefore-.01){
++                        compactApplied=true;changed=true;break;
++                    }
++                    move.forEach((id,i)=>positions.set(id,old[i]!));
++                }
++                if(!changed)break;
++            }
++        }
++        // A staircase-shaped seam can be blocked by an unrelated row even
++        // though an entire descendant branch has empty space near its parent.
++        // Translate that branch (and full sibling/spouse groups) as one rigid
++        // multi-generation unit, respecting adjacent groups on every row.
++        if(compact){
++            const rows=keys.map(g=>rowGroups(layers.get(g)!).map(groupMembers));
++            const groupOf=new Map<string,string[]>();
++            const allGroups=rows.flat();
++            for(const group of allGroups)for(const id of group)groupOf.set(id,group);
++            const overall=()=>keys.reduce((acc,g)=>{const q=scoreBand(g);return {length:acc.length+q.length,crossings:acc.crossings+q.crossings};},{length:0,crossings:0});
++            const span=()=>Math.max(...positions.values())-Math.min(...positions.values());
++            const goal=(group:string[])=>{
++                const parents=group.flatMap(id=>validNeighbors(id,1).map(n=>positions.get(n.id)!));
++                if(!parents.length)return 0;
++                const xs=group.map(id=>positions.get(id)!);
++                return (Math.min(...parents)+Math.max(...parents)-Math.min(...xs)-Math.max(...xs))/2;
++            };
++            const seeds=allGroups.filter(g=>Math.abs(goal(g))>.15).sort((a,b)=>Math.abs(goal(b))-Math.abs(goal(a))).slice(0,24);
++            for(const seed of seeds){
++                const moving=new Set<string[]>([seed]),queue=[seed];
++                for(let i=0;i<queue.length;i++)for(const id of queue[i]!)for(const n of validNeighbors(id,-1)){
++                    const group=groupOf.get(n.id)!;if(!moving.has(group)){moving.add(group);queue.push(group);}
++                }
++                const members=queue.flat(),old=members.map(id=>positions.get(id)!);
++                let min=-Infinity,max=Infinity;
++                for(const row of rows){
++                    for(let i=0;i<row.length;i++){
++                        const g=row[i]!;if(!moving.has(g))continue;
++                        const lo=Math.min(...g.map(id=>positions.get(id)!)),hi=Math.max(...g.map(id=>positions.get(id)!));
++                        const prev=row[i-1],next=row[i+1];
++                        if(prev&&!moving.has(prev))min=Math.max(min,Math.max(...prev.map(id=>positions.get(id)!))+1.35-lo);
++                        if(next&&!moving.has(next))max=Math.min(max,Math.min(...next.map(id=>positions.get(id)!))-1.35-hi);
++                    }
++                }
++                if(min>max||members.length===positions.size)continue;
++                const clamp=(x:number)=>Math.max(min,Math.min(max,x));
++                const delta=clamp(goal(seed));
++                if(!Number.isFinite(delta)||Math.abs(delta)<.1)continue;
++                const before=overall(),width=span();
++                members.forEach((id,i)=>positions.set(id,old[i]!+delta));
++                const after=overall();
++                if(after.crossings<=before.crossings&&after.length<before.length-.001&&span()<=width+.001)compactApplied=true;
++                else members.forEach((id,i)=>positions.set(id,old[i]!));
++            }
++        }
 +        const min=keys[keys.length-1]!, max=keys[0]!;
 +        const xs=[...positions.values()];
 +        const left=Math.min(...xs), right=Math.max(...xs);
@@ -1887,10 +2234,36 @@ index c21407d..002788a 100644
 +    const bounds=computeBounds(cards);
 +    for(const r of routes)for(const [x,y] of r.points){bounds.minX=Math.min(bounds.minX,x);bounds.minY=Math.min(bounds.minY,y);bounds.maxX=Math.max(bounds.maxX,x);bounds.maxY=Math.max(bounds.maxY,y);}
 +    bounds.width=bounds.maxX-bounds.minX;bounds.height=bounds.maxY-bounds.minY;
-+    return {perspective:'whole',orientation:actualOrientation,rootPersonId:root,nodes:cards,edges,
++    const result:TreeLayoutResult={perspective:'whole',orientation:actualOrientation,rootPersonId:root,nodes:cards,edges,
 +        bounds,maxGenerationUp:cards.reduce((m,n)=>Math.max(m,n.generation),0),
 +        maxGenerationDown:cards.reduce((m,n)=>Math.max(m,-n.generation),0),repeatOccurrenceCount:0,
 +        occurrenceByPersonId:buildOccurrenceIndex(cards),relationshipPath:null,componentCount:components.length,wholeRoutes:routes,wholeReferences:references};
++
++    // Real routed verification, not just the mid-layer estimate. If compaction
++    // introduced a crossing, overlap, node intersection, or excess route span,
++    // retain the exact earlier layout. The baseline is computed only when moved.
++    if(compactApplied){
++        const baseline=wholeFamilyLayout(bundle,index,root,orientation,originalWidth,originalHeight,levelGap,siblingGap,false);
++        const metrics=(layout:TreeLayoutResult)=>{
++            const segments=(layout.wholeRoutes??[]).flatMap(r=>r.points.slice(1).map((b,i)=>({a:r.points[i]!,b,ids:r.edgeIds})));
++            let length=0,intersections=0,overlaps=0;
++            const inside=(x:number,a:number,b:number)=>Math.min(a,b)+.001<x&&x<Math.max(a,b)-.001;
++            for(let i=0;i<segments.length;i++){
++                const {a,b,ids}=segments[i]!,h=a[1]===b[1];length+=Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1]);
++                if(layout.nodes.some(n=>h?inside(a[1],n.y,n.y+n.height)&&Math.max(a[0],b[0])>n.x+.001&&Math.min(a[0],b[0])<n.x+n.width-.001:inside(a[0],n.x,n.x+n.width)&&Math.max(a[1],b[1])>n.y+.001&&Math.min(a[1],b[1])<n.y+n.height-.001))intersections++;
++                for(let j=i+1;j<segments.length;j++){
++                    const {a:c,b:d,ids:other}=segments[j]!,hh=c[1]===d[1];if(h!==hh||ids.some(id=>other.includes(id)))continue;
++                    const axis=h?0:1,orth=1-axis;
++                    if(Math.abs(a[orth]!-c[orth]!)<.001&&Math.min(Math.max(a[axis]!,b[axis]!),Math.max(c[axis]!,d[axis]!))-Math.max(Math.min(a[axis]!,b[axis]!),Math.min(c[axis]!,d[axis]!))>.001)overlaps++;
++                }
++            }
++            const crossings=(layout.wholeRoutes??[]).reduce((n,r)=>n+(r.bridges?.length??0),0);
++            return {length,intersections,overlaps,crossings,span:orientation==='vertical'?layout.bounds.width:layout.bounds.height};
++        };
++        const old=metrics(baseline),now=metrics(result);
++        if(now.length>old.length+.001||now.crossings>old.crossings||now.intersections>old.intersections||now.overlaps>old.overlaps||now.span>old.span+.01||(now.span>=old.span-.01&&now.length>=old.length-.01))return baseline;
++    }
++    return result;
 +
 +}
 +
@@ -1905,7 +2278,7 @@ index c21407d..002788a 100644
  	const nodeWidth = options.nodeWidth ?? 220;
  	const nodeHeight = options.nodeHeight ?? 76;
  	const levelGap = options.levelGap ?? (orientation === 'horizontal' ? 76 : 64);
-@@ -826,7 +1379,11 @@ export function computeTreeLayout(
+@@ -826,7 +1512,11 @@ export function computeTreeLayout(
  		};
  	}
  
@@ -1918,7 +2291,7 @@ index c21407d..002788a 100644
  	if (options.perspective === 'path') {
  		const targetId =
  			options.targetPersonId && index.personMap.has(options.targetPersonId)
-@@ -921,7 +1478,10 @@ export function computeTreeLayout(
+@@ -921,7 +1611,10 @@ export function computeTreeLayout(
  		const ringWidth = options.fanRingWidth ?? 78;
  		const sweep = options.fanSweepRadians ?? Math.PI * 2;
  		const startOffset = options.fanStartAngle ?? -Math.PI / 2;
@@ -1930,7 +2303,7 @@ index c21407d..002788a 100644
  
  		const nodes: TreeDisplayNode[] = [];
  		const edges: TreeDisplayEdge[] = [];
-@@ -961,15 +1521,19 @@ export function computeTreeLayout(
+@@ -961,15 +1654,19 @@ export function computeTreeLayout(
  		};
  		nodes.push(rootNode);
  
@@ -1953,7 +2326,7 @@ index c21407d..002788a 100644
  			const anglePerSlot = sweep / slotCount;
  			const innerRadius = centerRadius + (gen - 1) * ringWidth;
  			const outerRadius = innerRadius + ringWidth;
-@@ -1038,12 +1602,16 @@ export function computeTreeLayout(
+@@ -1038,12 +1735,16 @@ export function computeTreeLayout(
  				if (!isRepeat && !lineageStack.has(pLink.parentId)) {
  					const nextStack = new Set(lineageStack);
  					nextStack.add(pLink.parentId);
@@ -1972,7 +2345,7 @@ index c21407d..002788a 100644
  
  		return {
  			perspective: 'fan',
-@@ -1053,6 +1621,7 @@ export function computeTreeLayout(
+@@ -1053,6 +1754,7 @@ export function computeTreeLayout(
  			edges,
  			bounds: computeBounds(nodes),
  			maxGenerationUp: maxObservedGen,
@@ -2151,7 +2524,7 @@ index f877499..be4b3c3 100644
  		return null;
  	}
 diff --git a/apps/web/src/lib/stores/archive.svelte.ts b/apps/web/src/lib/stores/archive.svelte.ts
-index d7bc4c8..6fac29a 100644
+index d7bc4c8..da9f2c4 100644
 --- a/apps/web/src/lib/stores/archive.svelte.ts
 +++ b/apps/web/src/lib/stores/archive.svelte.ts
 @@ -1,3 +1,5 @@
@@ -2272,7 +2645,7 @@ index d7bc4c8..6fac29a 100644
  				this.lastOpfsSaveSucceeded = saved;
  				if (saved) this.hasOpfsSaved = true;
  			}
-@@ -578,6 +592,11 @@ export class ArchiveStore {
+@@ -578,6 +592,17 @@ export class ArchiveStore {
  		}
  	}
  
@@ -2281,10 +2654,16 @@ index d7bc4c8..6fac29a 100644
 +        return this.loadLocalFile(this.localSourceFile, {publicPreview: enabled});
 +    }
 +
++    /** Explicit private correction, in memory only; never modifies an exported or published bundle. */
++    setLocalUnionStatus(id:string,status:import('@found/core/schema').UnionStatus):void {
++        if(this.sourceKind!=='local-file'||this.localPublicPreview||this.bundle?.kind!=='local-view')return;
++        this.bundle={...this.bundle,relationships:this.bundle.relationships.map(r=>r.id===id&&['spouse','partner'].includes(r.kind)?{...r,unionStatus:status}:r)};
++    }
++
  	async restoreFromOpfs(): Promise<boolean> {
  		this.loading = true;
  		this.error = null;
-@@ -587,18 +606,11 @@ export class ArchiveStore {
+@@ -587,18 +612,11 @@ export class ArchiveStore {
  				this.hasOpfsSaved = false;
  				return false;
  			}
@@ -2308,7 +2687,7 @@ index d7bc4c8..6fac29a 100644
  			this.hasOpfsSaved = true;
  			return true;
  		} catch (err) {
-@@ -639,6 +651,7 @@ export class ArchiveStore {
+@@ -639,6 +657,7 @@ export class ArchiveStore {
  	}
  
  	setTreeMode(mode: TreePerspective): void {
@@ -2434,10 +2813,10 @@ index 2f98e6d..abcd2cf 100644
  			assets: 'build',
 diff --git a/apps/web/test/local-view.test.ts b/apps/web/test/local-view.test.ts
 new file mode 100644
-index 0000000..c26b845
+index 0000000..cef9ff1
 --- /dev/null
 +++ b/apps/web/test/local-view.test.ts
-@@ -0,0 +1,133 @@
+@@ -0,0 +1,156 @@
 +import { describe, expect, test } from 'bun:test';
 +import { zipSync } from 'fflate';
 +import { parseGedcomToArchive, projectToPublicBundle, validatePublishedBundle } from '@found/core';
@@ -2571,12 +2950,35 @@ index 0000000..c26b845
 +      expect(lookupOfflinePlace(query!)?.country).toBe(country!);
 +    }
 +});
++
++test('GEDCOM divorce, filing, explicit unmarried and unknown unions remain distinct, and children stay linked',async()=>{
++ const {parseGedcomToArchive,projectToPublicBundle,validatePublishedBundle}=await import('@found/core');
++ const ged=['0 HEAD','1 GEDC','2 VERS 5.5.1','1 CHAR UTF-8',...Array.from({length:11},(_,i)=>['0 @I'+i+'@ INDI','1 NAME Synthetic'+i+' /Case/','1 DEAT Y']).flat(),
++ '0 @F1@ FAM','1 HUSB @I0@','1 WIFE @I1@','1 MARR Y','1 DIV Y','2 DATE 2005','1 CHIL @I2@',
++ '0 @F2@ FAM','1 HUSB @I3@','1 WIFE @I4@','1 DIVF Y',
++ '0 @F3@ FAM','1 HUSB @I5@','1 WIFE @I6@','1 MARR N',
++ '0 @F4@ FAM','1 HUSB @I7@','1 WIFE @I8@',
++ '0 @F5@ FAM','1 HUSB @I9@','1 WIFE @I10@','1 DIV Y','2 RESN privacy',
++ '0 TRLR'].join('\n');
++ const bytes=new TextEncoder().encode(ged);
++ const local=importFile('fictional.ged',bytes).bundle,preview=importFile('fictional.ged',bytes,true).bundle;
++ const unions=(b:typeof local)=>b.relationships.filter(r=>r.kind==='spouse'||r.kind==='partner');
++ expect(unions(local).map(r=>r.unionStatus)).toEqual(['divorced','divorce-filed','unmarried','unknown','divorced']);
++ expect(unions(preview).map(r=>r.unionStatus)).toEqual(['divorced','divorce-filed','unmarried','unknown','unknown']);
++ expect(unions(local)[0]?.endDate?.sortYear).toBe(2005);
++ const {findRelationshipPath}=await import('../src/lib/engine/tree-layout');
++ expect(findRelationshipPath(local,'p_I0','p_I1').label).toBe('Former spouse');
++ expect(local.relationships.filter(r=>r.toId==='p_I2'&&r.kind==='biological_parent')).toHaveLength(2);
++ expect(()=>validatePublishedBundle(preview)).not.toThrow();
++ const parsed=parseGedcomToArchive(ged).archive;
++ expect(projectToPublicBundle(parsed,{mode:'public-strict',referenceYear:2026}).relationships.filter(r=>r.unionStatus==='divorced')).toHaveLength(1);
++});
 diff --git a/apps/web/test/tree-whole.test.ts b/apps/web/test/tree-whole.test.ts
 new file mode 100644
-index 0000000..12060c2
+index 0000000..7b37977
 --- /dev/null
 +++ b/apps/web/test/tree-whole.test.ts
-@@ -0,0 +1,256 @@
+@@ -0,0 +1,296 @@
 +import { describe, expect, test } from 'bun:test';
 +import type { PrivateArchive, Relationship } from '@found/core/schema';
 +import { createLocalViewerBundle } from '../src/lib/engine/local-view';
@@ -2833,8 +3235,48 @@ index 0000000..12060c2
 +    expect(result.wholeReferences!.filter(r=>r.edgeIds.includes(edge.id))).toHaveLength(2);
 +    expect(result.wholeReferences).toHaveLength(2);
 +});
++
++test('cross-generation blank columns compact on a mixed 68-person pedigree without introducing crossings',()=>{
++    const a=syntheticArchive(0);a.people=[];a.relationships=[];
++    let state=115;const rng=()=>((state=Math.imul(state,1664525)+1013904223>>>0)/4294967296);
++    const person=(g:number)=>{const id='p'+a.people.length;a.people.push({id,displayName:'Synthetic '+id,livingStatus:'unknown',birth:{raw:String(1900+g*28),sortYear:1900+g*28},epistemic:'documented',researchStatus:'partial',confidence:'medium'});return id;};
++    const link=(p:string,c:string,kind:Relationship['kind'])=>a.relationships.push({id:p+'>'+c,fromId:p,toId:c,kind,epistemic:'documented'});
++    let couples:Array<[string,string]>=[[person(0),person(0)]];link(couples[0]![0],couples[0]![1],'spouse');
++    for(let g=1;g<5;g++){
++        const next:Array<[string,string]>=[];
++        for(const couple of couples){
++            const count=g===2&&couple===couples[0]?4:1+Math.floor(rng()*4);
++            for(let j=0;j<count;j++){const c=person(g);for(const parent of couple)link(parent,c,'biological_parent');
++                if(g<4&&rng()<.74){const s=person(g);link(c,s,'spouse');next.push([c,s]);}}
++        }
++        couples=next;
++    }
++    const cohorts=new Map<number,string[]>();
++    for(const p of a.people){const y=p.birth!.sortYear!,ps=cohorts.get(y)??[];ps.push(p.id);cohorts.set(y,ps);}
++    for(const ps of cohorts.values())for(let i=0;i<Math.min(2,ps.length/5);i++){
++        const x=ps[Math.floor(rng()*ps.length)]!,y=ps[Math.floor(rng()*ps.length)]!;if(x!==y)link(x,y,'spouse');
++    }
++    const r=computeTreeLayout(createLocalViewerBundle(a,2026),{perspective:'whole',rootPersonId:'p0',orientation:'vertical'});
++    expect(r.nodes).toHaveLength(68);
++    const segs=r.wholeRoutes!.flatMap(route=>route.points.slice(1).map((b,i)=>({a:route.points[i]!,b,ids:route.edgeIds})));
++    const inside=(x:number,a:number,b:number)=>Math.min(a,b)+.001<x&&x<Math.max(a,b)-.001;
++    let length=0,crossings=0,intersections=0;
++    for(let i=0;i<segs.length;i++){
++        const {a,b,ids}=segs[i]!,h=a[1]===b[1];length+=Math.abs(a[0]-b[0])+Math.abs(a[1]-b[1]);
++        if(r.nodes.some(n=>h?inside(a[1],n.y,n.y+n.height)&&Math.max(a[0],b[0])>n.x+.001&&Math.min(a[0],b[0])<n.x+n.width-.001:inside(a[0],n.x,n.x+n.width)&&Math.max(a[1],b[1])>n.y+.001&&Math.min(a[1],b[1])<n.y+n.height-.001))intersections++;
++        for(let j=i+1;j<segs.length;j++){const {a:c,b:d,ids:others}=segs[j]!,hh=c[1]===d[1];if(h===hh||ids.some(id=>others.includes(id)))continue;const hor=h?[a,b]:[c,d],ver=h?[c,d]:[a,b];if(inside(ver[0]![0],hor[0]![0],hor[1]![0])&&inside(hor[0]![1],ver[0]![1],ver[1]![1]))crossings++;}
++    }
++    // Prior ranked layout: 12,751 span, 42,998 route units, 19 independent crossings, zero card intersections.
++    expect(r.bounds.width).toBeLessThan(11000);
++    expect(length).toBeLessThan(41000);
++    expect(crossings).toBeLessThanOrEqual(19);
++    expect(intersections).toBe(0);
++    expect(new Set(r.wholeRoutes!.flatMap(route=>route.edgeIds)).size).toBe(r.edges.length);
++    const ns=new Map(r.nodes.map(n=>[n.personId,n]));
++    for(const id of ['p6','p7','p9','p11'])expect(ns.get(id)!.generation).toBe(ns.get('p6')!.generation);
++});
 diff --git a/packages/core/src/gedcom.ts b/packages/core/src/gedcom.ts
-index 487ce31..c000956 100644
+index 487ce31..75efdb0 100644
 --- a/packages/core/src/gedcom.ts
 +++ b/packages/core/src/gedcom.ts
 @@ -51,6 +51,27 @@ function restriction(line: Line) {
@@ -2930,7 +3372,33 @@ index 487ce31..c000956 100644
        if (e.privateOnly) continue;
        if (e.kind === "birth") {
          p.birth = e.date;
-@@ -446,6 +491,7 @@ export function exportArchiveToGedcom(data: PrivateArchive | PublishedBundle): s
+@@ -337,16 +382,23 @@ export function parseGedcomToArchive(
+     if (famRestricted) continue;
+     const marr = f.record && children(f.record, "MARR").find((n) => !restriction(n) && n.value.trim().toUpperCase() !== "N");
+     const marriage = marr && pair.length ? event(marr, pair) : undefined;
++    const recorded=(tag:string)=>f.record && children(f.record,tag).find(n=>!restriction(n)&&n.value.trim().toUpperCase()!=="N");
++    const divorce=recorded("DIV"), filing=recorded("DIVF");
++    const unmarried=f.record && children(f.record,"MARR").some(n=>!restriction(n)&&n.value.trim().toUpperCase()==="N");
++    const unionStatus=divorce?"divorced":filing?"divorce-filed":marriage?"married":unmarried?"unmarried":"unknown";
++    const divorceDate=divorce && children(divorce,"DATE").find(n=>!restriction(n))?.value;
+     if (pair.length >= 2)
+       archive.relationships.push({
+         id: "r_" + archive.relationships.length,
+-        kind: "spouse",
++        kind: unionStatus==="unmarried"?"partner":"spouse",
++        unionStatus,
++        endDate: divorceDate ? parseFuzzyDate(divorceDate) : undefined,
+         fromId: pair[0]!,
+         toId: pair[1]!,
+         startDate: marriage?.date,
+         placeId: marriage?.placeId,
+         epistemic: "documented",
+-        sourceIds: marriage?.sourceIds,
++        sourceIds: [...new Set([...(marriage?.sourceIds??[]), ...(divorce?cite(divorce,pair)??[]:filing?cite(filing,pair)??[]:[])])],
+       });
+     for (const fromId of pair)
+       for (const [toId, kind] of f.children)
+@@ -446,6 +498,7 @@ export function exportArchiveToGedcom(data: PrivateArchive | PublishedBundle): s
    const lines = ["0 HEAD", "1 SOUR Found", "1 GEDC", "2 VERS 7.0"];
    const refs = new Map(data.people.map((p, i) => [p.id, "@I" + (i + 1) + "@"]));
    const places = new Map(data.places.map((p) => [p.id, p.canonicalName]));
@@ -2938,7 +3406,7 @@ index 487ce31..c000956 100644
    const sources = new Map(data.sources.map((s, i) => [s.id, "@S" + (i + 1) + "@"]));
    function write(level: number, tag: string, value?: string) {
      const [first, ...rest] = (value ?? "").replaceAll("@", "@@").split(/\r\n?|\n/);
-@@ -477,7 +523,13 @@ export function exportArchiveToGedcom(data: PrivateArchive | PublishedBundle): s
+@@ -477,7 +530,13 @@ export function exportArchiveToGedcom(data: PrivateArchive | PublishedBundle): s
      if ("privateOnly" in e && e.privateOnly) write(2, "RESN", "PRIVACY");
      if (e.date) write(2, "DATE", e.date.raw);
      const label = e.placeLabel ?? places.get(e.placeId ?? "");
@@ -2953,7 +3421,7 @@ index 487ce31..c000956 100644
      if (description && tag !== "OCCU") write(2, "NOTE", description);
      cite(2, e.sourceIds);
    }
-@@ -530,6 +582,10 @@ export function exportArchiveToGedcom(data: PrivateArchive | PublishedBundle): s
+@@ -530,6 +589,10 @@ export function exportArchiveToGedcom(data: PrivateArchive | PublishedBundle): s
      if (p.occupation && !events.some((e) => e.kind === "occupation"))
        write(1, "OCCU", p.occupation);
      if ("privateNotes" in p) for (const note of p.privateNotes ?? []) write(1, "NOTE", note);
@@ -2964,6 +3432,29 @@ index 487ce31..c000956 100644
      if ("summary" in p && p.summary) write(1, "NOTE", p.summary);
      cite(1, p.sourceIds);
      for (const f of families.values()) {
+@@ -558,10 +621,10 @@ export function exportArchiveToGedcom(data: PrivateArchive | PublishedBundle): s
+         f.parents.every((id) => e.personIds.includes(id)),
+     );
+     const spouse = data.relationships.find(
+-      (r) => r.kind === "spouse" && f.parents.includes(r.fromId) && f.parents.includes(r.toId),
++      (r) => (r.kind === "spouse" || r.kind==="partner") && f.parents.includes(r.fromId) && f.parents.includes(r.toId),
+     );
+     if (event) writeEvent(event);
+-    else if (spouse)
++    else if (spouse && (spouse.unionStatus==="married" || spouse.unionStatus===undefined&&spouse.kind==="spouse"))
+       writeEvent({
+         id: "",
+         kind: "marriage",
+@@ -571,6 +634,9 @@ export function exportArchiveToGedcom(data: PrivateArchive | PublishedBundle): s
+         placeId: spouse.placeId,
+         sourceIds: spouse.sourceIds,
+       });
++    if(spouse?.unionStatus==="divorced"){write(1,"DIV","Y");if(spouse.endDate)write(2,"DATE",spouse.endDate.raw);}
++    else if(spouse?.unionStatus==="divorce-filed")write(1,"DIVF","Y");
++    else if(spouse?.unionStatus==="unmarried")write(1,"MARR","N");
+     for (const id of f.children.keys()) lines.push("1 CHIL " + refs.get(id));
+   }
+   for (const s of data.sources) {
 diff --git a/packages/core/src/places.ts b/packages/core/src/places.ts
 index 69e1862..f0b089c 100644
 --- a/packages/core/src/places.ts
@@ -3008,3 +3499,48 @@ index 69e1862..f0b089c 100644
  export function lookupOfflinePlace(rawPlace: string): Partial<Place> | null {
    const parts = rawPlace.split(/[,;]+/).map(key);
    let match: Partial<Place> | undefined;
+diff --git a/packages/core/src/privacy.ts b/packages/core/src/privacy.ts
+index ba448f2..fe03033 100644
+--- a/packages/core/src/privacy.ts
++++ b/packages/core/src/privacy.ts
+@@ -332,6 +332,7 @@ export function projectToPublicBundle(
+       if (living.has(r.fromId) || living.has(r.toId)) return link;
+       return {
+         ...link,
++        unionStatus: r.unionStatus,
+         startDate: date(r.startDate),
+         endDate: date(r.endDate),
+         placeId: place(r.placeId),
+diff --git a/packages/core/src/schema.ts b/packages/core/src/schema.ts
+index 0a7dcf1..560be93 100644
+--- a/packages/core/src/schema.ts
++++ b/packages/core/src/schema.ts
+@@ -163,12 +163,15 @@ export type RelationshipKind =
+   | "spouse"
+   | "partner";
+ 
++export type UnionStatus = "married" | "divorced" | "divorce-filed" | "unmarried" | "unknown";
++
+ export interface Relationship {
+   id: string;
+   /** For parent relationships, fromId is the parent and toId is the child */
+   fromId: string;
+   toId: string;
+   kind: RelationshipKind;
++  unionStatus?: UnionStatus;
+   startDate?: FuzzyDate;
+   endDate?: FuzzyDate;
+   placeId?: string;
+diff --git a/packages/core/src/validate.ts b/packages/core/src/validate.ts
+index 6dcb4f1..b11882e 100644
+--- a/packages/core/src/validate.ts
++++ b/packages/core/src/validate.ts
+@@ -124,7 +124,7 @@ const fields: Record<string, Rule> = {
+         kind: one("biological_parent adoptive_parent step_parent partner spouse"),
+         epistemic,
+       },
+-      { startDate: date, endDate: date, placeId: id, sourceIds: ids },
++      { unionStatus: one("married divorced divorce-filed unmarried unknown"), startDate: date, endDate: date, placeId: id, sourceIds: ids },
+     ),
+   ),
+   events: array(
